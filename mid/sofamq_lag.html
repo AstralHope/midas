@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SOFAMQ 积压信息</title>
+<style>
+  body { font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif; margin: 24px; background:#f5f6f8; color:#222; }
+  h1 { font-size: 20px; margin: 0 0 10px 0; }
+  .meta-row { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:14px; }
+  .meta { color:#666; font-size:13px; }
+  .sync-bar { display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; color:#555; }
+  .sync-status { display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:12px;
+                 background:#eef1f5; color:#555; max-width:360px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sync-status .dot { width:7px; height:7px; border-radius:50%; background:#52c41a; flex-shrink:0; }
+  .sync-status.loading { background:#e6f4ff; color:#1677ff; }
+  .sync-status.loading .dot { background:#1677ff; animation: pulse 1s infinite ease-in-out; }
+  .sync-status.warn { background:#fff7e6; color:#d46b08; }
+  .sync-status.warn .dot { background:#fa8c16; }
+  .sync-status.err { background:#fff2f0; color:#cf1322; }
+  .sync-status.err .dot { background:#ff4d4f; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+  .sync-bar select, .sync-bar button { padding:4px 10px; border:1px solid #c8ccd2; border-radius:5px;
+                 background:#fff; color:#333; font-size:12px; cursor:pointer; }
+  .sync-bar button:hover { background:#f0f3f7; }
+  .sync-bar button.primary { border-color:#1677ff; color:#1677ff; }
+  .sync-bar button.primary:hover { background:#e6f4ff; }
+  .sync-bar button:disabled { opacity:0.55; cursor:not-allowed; }
+  .filters { background:#fff; padding:12px 16px; border-radius:8px; box-shadow:0 1px 3px rgba(0,0,0,.08);
+              margin-bottom:16px; display:flex; gap:18px; flex-wrap:wrap; align-items:center; }
+  .filters label { font-size:13px; color:#444; }
+  .search-box { display:none; }
+  .search-box.open { display:inline; }
+  .search-box input[type="text"] { padding:5px 10px; border:1px solid #c8ccd2; border-radius:5px; font-size:13px;
+              min-width:260px; max-width:420px; }
+  .search-box input[type="text"]:focus { outline:none; border-color:#1677ff; }
+  #search-toggle { display:inline-flex; align-items:center; }
+  #search-toggle svg { vertical-align:-3px; }
+  #search-toggle.active { background:#1677ff; color:#fff; border-color:#1677ff; }
+  .filters select { padding:5px 8px; border:1px solid #c8ccd2; border-radius:5px; font-size:13px;
+              min-width:180px; max-width:340px; }
+  .filters button { padding:5px 14px; border:1px solid #c8ccd2; border-radius:5px; background:#fff;
+              cursor:pointer; font-size:13px; }
+  .filters button:hover { background:#f0f3f7; }
+  .count { margin-left:auto; font-size:13px; color:#1677ff; font-weight:600; }
+  table { border-collapse:collapse; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  th, td { border:1px solid #e3e5e8; padding:7px 12px; font-size:13px; text-align:left; }
+  th { background:#1f2d3d; color:#fff; position:sticky; top:0; }
+  tbody tr:nth-child(even) { background:#fafbfc; }
+  tbody tr:hover { background:#eef4ff; }
+  td:nth-child(4) { font-weight:600; color:#d4380d; }
+  .empty { text-align:center; color:#999; padding:20px; }
+  .foot { margin-top:10px; color:#999; font-size:12px; line-height:1.7; }
+</style>
+</head>
+<body>
+<h1 id="page-title">SOFAMQ 积压信息</h1>
+<div class="meta-row">
+  <div class="meta" id="meta-info">正在读取积压数据...</div>
+  <div class="sync-bar">
+    <span class="sync-status" id="sync-status" title="同步状态">
+      <span class="dot"></span>
+      <span id="sync-text">初始化中</span>
+    </span>
+    <label>定时触发
+      <select id="sync-interval" title="定时触发服务端 rms_backlog.py 生成新 JSON 并刷新页面">
+        <option value="0">关闭</option>
+        <option value="30">30秒</option>
+        <option value="60">1分钟</option>
+        <option value="180">3分钟</option>
+        <option value="300">5分钟</option>
+        <option value="600">10分钟</option>
+        <option value="1800">30分钟</option>
+      </select>
+    </label>
+    <button type="button" class="primary" id="btn-trigger" onclick="triggerAndReload(true)" title="立即触发服务器上 rms_backlog.py 生成最新 JSON 并刷新表格">立即拉取刷新</button>
+    <button type="button" id="btn-reload-json" onclick="loadJsonData(true)" title="不触发脚本，仅重新读取目标 JSON 文件">仅读JSON</button>
+    <input type="file" id="local-json-picker" accept=".json,application/json" style="display:none">
+  </div>
+</div>
+
+<div class="filters">
+  <label><button id="search-toggle" type="button" title="模糊搜索：输入关键字即可匹配包含这几个字的行" onclick="toggleSearch()">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="5" stroke="currentColor" stroke-width="1.6"/><line x1="10.8" y1="10.8" x2="14.2" y2="14.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    <span style="margin-left:5px">搜索</span>
+  </button></label>
+  <label class="search-box" id="search-box"><input id="f-search" type="text" placeholder="模糊搜索任意列，如：理财 / pay-settle" autocomplete="off">
+  </label>
+  <label>环境 <select id="f-env"><option value="">全部</option></select></label>
+  <label>Topic <select id="f-topic"><option value="">全部</option></select></label>
+  <label>Group <select id="f-group"><option value="">全部</option></select></label>
+  <button id="reset" type="button" onclick="resetFilters()">重置</button>
+  <span class="count" id="count"></span>
+</div>
+
+<table>
+  <thead><tr id="thead-row"><th>环境</th><th>Topic</th><th>Group</th><th>积压量</th></tr></thead>
+  <tbody id="tbody">
+    <tr id="empty-row"><td class="empty" colspan="99">正在加载数据...</td></tr>
+  </tbody>
+</table>
+
+<div class="foot">筛选提示：① 点击顶部【放大镜/搜索】按钮展开搜索框，支持【模糊搜索】——输入任意几个字，即可匹配「所有列」中包含这几个字的行（不区分大小写；多个关键字用空格分隔，需同一列同时包含；按 Esc 清空）；
+② 环境/Topic/Group 三个条件【级联联动】——先选定某个条件后，其余下拉框只保留当前筛选结果中出现的选项；
+③ 搜索与下拉同时生效；若当前条件组合无结果，后选条件会自动清空并还原为「全部」，避免选出空集合；刷新数据时会自动保留当前筛选条件。</div>
+
+<script>
+/* =====================================================================
+ * 相对路径与定时刷新配置区（可直接修改此处，也支持通过 URL 参数覆盖）
+ * URL 参数示例：?json=./sofamq_lag.json&script=./rms_backlog.py&interval=300
+ * ===================================================================== */
+var CONFIG = {
+  // 通过鉴权接口读取 /data/deskecc/sofamq/laginfo/sofamq_lag.json
+  jsonPath: "./sofamq_lag_trigger.php?action=data",
+  // 服务器上 rms_backlog.py 路径（供状态提示展示，实际由服务端固定校验）
+  scriptPath: "./rms_backlog.py",
+  // 服务器上 rms_envs.conf.json 路径（存放于 data/deskecc/sofamq/laginfo/）
+  envConfPath: "/data/deskecc/sofamq/laginfo/rms_envs.conf.json",
+  // 服务端 PHP 触发接口相对路径（相对于当前前端页面）
+  triggerUrl: "./sofamq_lag_trigger.php",
+  // 定时触发服务端生成新 JSON 并刷新页面的周期（秒），0 表示关闭自动定时
+  refreshIntervalSec: 300,
+  // 首次打开页面时，若已有 JSON 文件时间距今超过 refreshIntervalSec，是否后台自动触发一次拉取
+  triggerIfStaleOnLoad: true,
+  // 是否过滤积压量为 0 的数据（true 与 rms_backlog.py 默认 --zero drop 一致）
+  dropZero: true,
+  // 页面标题
+  title: "SOFAMQ 积压信息"
+};
+
+/* 支持通过 URL 查询参数动态覆盖配置 */
+(function applyUrlParams() {
+  if (!window.location || !window.location.search) return;
+  var sp = new URLSearchParams(window.location.search);
+  if (sp.get("json")) CONFIG.jsonPath = sp.get("json");
+  if (sp.get("script")) CONFIG.scriptPath = sp.get("script");
+  if (sp.get("conf")) CONFIG.envConfPath = sp.get("conf");
+  if (sp.get("trigger")) CONFIG.triggerUrl = sp.get("trigger");
+  if (sp.get("title")) CONFIG.title = sp.get("title");
+  if (sp.get("zero") === "keep" || sp.get("zero") === "0") CONFIG.dropZero = false;
+  if (sp.get("zero") === "drop" || sp.get("zero") === "1") CONFIG.dropZero = true;
+  if (sp.has("interval")) {
+    var iv = parseInt(sp.get("interval"), 10);
+    if (!isNaN(iv) && iv >= 0) CONFIG.refreshIntervalSec = iv;
+  }
+})();
+
+document.title = CONFIG.title || "积压数据";
+document.getElementById("page-title").textContent = CONFIG.title || "积压数据结果";
+
+/* ==================== 表格与级联筛选状态（与 rms_backlog.py 保持一致） ==================== */
+var HEADER_CN = { env: "环境", topic: "Topic", group: "Group", backlog: "积压量" };
+var KEYS = ["env", "topic", "group"];
+var ROWS = [];
+var ALL_COLS = ["env", "topic", "group", "backlog"];
+var DATA_TRS = [];
+
+var SELS = {
+  env: document.getElementById("f-env"),
+  topic: document.getElementById("f-topic"),
+  group: document.getElementById("f-group")
+};
+var searchEl = document.getElementById("f-search");
+var searchBoxEl = document.getElementById("search-box");
+var searchBtnEl = document.getElementById("search-toggle");
+var theadRowEl = document.getElementById("thead-row");
+var tbody = document.getElementById("tbody");
+var countEl = document.getElementById("count");
+var metaEl = document.getElementById("meta-info");
+var syncStatusEl = document.getElementById("sync-status");
+var syncTextEl = document.getElementById("sync-text");
+var syncIntervalEl = document.getElementById("sync-interval");
+var btnTriggerEl = document.getElementById("btn-trigger");
+var btnReloadJsonEl = document.getElementById("btn-reload-json");
+var localJsonPickerEl = document.getElementById("local-json-picker");
+var isFileProtocol = window.location && window.location.protocol === "file:";
+
+function openLocalJsonPicker() {
+  if (localJsonPickerEl) {
+    localJsonPickerEl.value = "";
+    localJsonPickerEl.click();
+  }
+}
+
+if (localJsonPickerEl) {
+  localJsonPickerEl.addEventListener("change", function (e) {
+    var file = e.target.files && e.target.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function (ev) {
+      try {
+        var json = JSON.parse(String(ev.target.result || ""));
+        var dataset = normalizePayload(json);
+        var timeStr = file.lastModified ? fmtDateTime(new Date(file.lastModified)) : fmtDateTime(new Date());
+        renderTable(dataset, timeStr);
+        setStatus("ok", "已加载本地文件: " + file.name, "通过本地文件选择器加载");
+      } catch (err) {
+        setStatus("err", "JSON 解析失败", err.message);
+        alert("解析 JSON 失败: " + err.message);
+      }
+    };
+    reader.readAsText(file, "utf-8");
+  });
+}
+
+function esc(v) {
+  return String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function fmtNum(v) {
+  var n = Number(v);
+  if (isNaN(n)) return String(v == null ? "0" : v);
+  return Math.floor(n) === n ? String(Math.trunc(n)) : String(n);
+}
+
+function pad2(n) {
+  return n < 10 ? "0" + n : String(n);
+}
+
+function fmtDateTime(d) {
+  if (!(d instanceof Date) || isNaN(d.getTime())) return "";
+  return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " +
+         pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
+}
+
+/* 标准化 JSON 数据行（兼容 rms_backlog.py 的字段别名与附加列） */
+function normalizePayload(raw) {
+  var arr = raw;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    var wrapKeys = ["data", "rows", "list", "items", "records"];
+    for (var w = 0; w < wrapKeys.length; w++) {
+      if (Array.isArray(raw[wrapKeys[w]])) {
+        arr = raw[wrapKeys[w]];
+        break;
+      }
+    }
+  }
+  if (!Array.isArray(arr)) {
+    throw new Error("JSON 格式无效：预期为数组");
+  }
+
+  var alias = {
+    env: ["env", "environment", "环境", "环境名", "子环境"],
+    topic: ["topic", "主题", "主题名"],
+    group: ["group", "group_id", "consumer_group", "消费组", "组名"],
+    backlog: ["backlog", "积压", "积压量", "堆积量", "lag"]
+  };
+
+  var parsed = [];
+  var dropped = 0;
+  for (var i = 0; i < arr.length; i++) {
+    var item = arr[i];
+    if (!item || typeof item !== "object") continue;
+    var row = {};
+    var lowerMap = {};
+    for (var k in item) {
+      if (Object.prototype.hasOwnProperty.call(item, k)) {
+        var tk = String(k).trim();
+        row[tk] = item[k];
+        lowerMap[tk.toLowerCase()] = tk;
+      }
+    }
+    for (var stdKey in alias) {
+      if (!(stdKey in row)) {
+        var candidates = alias[stdKey];
+        for (var c = 0; c < candidates.length; c++) {
+          var hit = lowerMap[candidates[c].toLowerCase()];
+          if (hit !== undefined) {
+            row[stdKey] = row[hit];
+            if (hit !== stdKey) delete row[hit];
+            break;
+          }
+        }
+      }
+    }
+    var numVal = parseFloat(row.backlog);
+    var backlogNum = isNaN(numVal) ? 0 : numVal;
+    if (CONFIG.dropZero && !(backlogNum > 0)) {
+      dropped++;
+      continue;
+    }
+    row.env = String(row.env == null ? "" : row.env).trim();
+    row.topic = String(row.topic == null ? "" : row.topic).trim();
+    row.group = String(row.group == null ? "" : row.group).trim();
+    row.backlog = fmtNum(backlogNum);
+    parsed.push(row);
+  }
+
+  var cols = ["env", "topic", "group", "backlog"];
+  for (var r = 0; r < parsed.length; r++) {
+    for (var colKey in parsed[r]) {
+      if (Object.prototype.hasOwnProperty.call(parsed[r], colKey) && cols.indexOf(colKey) === -1) {
+        cols.push(colKey);
+      }
+    }
+  }
+  for (var p = 0; p < parsed.length; p++) {
+    for (var ci = 0; ci < cols.length; ci++) {
+      var ck = cols[ci];
+      if (ck !== "backlog") {
+        parsed[p][ck] = String(parsed[p][ck] == null ? "" : parsed[p][ck]);
+      }
+    }
+  }
+  return { rows: parsed, cols: cols, dropped: dropped, total: arr.length };
+}
+
+/* 渲染表头与数据行，并保留当前筛选条件 */
+function renderTable(dataset, dataTimeStr) {
+  ROWS = dataset.rows;
+  ALL_COLS = dataset.cols;
+
+  var thHtml = "";
+  for (var c = 0; c < ALL_COLS.length; c++) {
+    var colName = HEADER_CN[ALL_COLS[c]] || ALL_COLS[c];
+    thHtml += "<th>" + esc(colName) + "</th>";
+  }
+  theadRowEl.innerHTML = thHtml;
+
+  var frag = document.createDocumentFragment();
+  DATA_TRS = [];
+  for (var i = 0; i < ROWS.length; i++) {
+    var d = ROWS[i];
+    var tr = document.createElement("tr");
+    tr.setAttribute("data-env", d.env);
+    tr.setAttribute("data-topic", d.topic);
+    tr.setAttribute("data-group", d.group);
+    var cells = "";
+    for (var j = 0; j < ALL_COLS.length; j++) {
+      cells += "<td>" + esc(d[ALL_COLS[j]]) + "</td>";
+    }
+    tr.innerHTML = cells;
+    DATA_TRS.push(tr);
+    frag.appendChild(tr);
+  }
+  tbody.innerHTML = "";
+  tbody.appendChild(frag);
+
+  var timePart = dataTimeStr ? ("数据时间: " + dataTimeStr) : ("读取时间: " + fmtDateTime(new Date()));
+  var zeroPart = CONFIG.dropZero
+    ? ("（已过滤积压为0的数据 " + dataset.dropped + " 条）")
+    : ("（含积压为0的数据，共 " + dataset.total + " 条）");
+  metaEl.textContent = timePart + " ｜ 有效记录: " + ROWS.length + " 条" + zeroPart;
+
+  apply();
+}
+
+/* 放大镜：点击展开/收起模糊搜索输入框 */
+function toggleSearch() {
+  var open = searchBoxEl.className.indexOf("open") !== -1;
+  searchBoxEl.className = open ? "search-box" : "search-box open";
+  searchBtnEl.className = open ? "" : "active";
+  if (!open) {
+    if (searchEl.focus) searchEl.focus();
+  } else {
+    searchEl.value = "";
+    apply();
+  }
+}
+
+/* 模糊搜索：多个关键字用 空格/、/，/, 分隔，同一列需同时包含（不区分大小写） */
+function searchTerms() {
+  var s = (searchEl.value || "").trim();
+  if (!s) return [];
+  return s.split(/\s+|、|，|,/).filter(function (t) { return t.length > 0; })
+    .map(function (t) { return t.toLowerCase(); });
+}
+
+/* 行 r 是否命中搜索：任一列包含全部关键字即命中 */
+function matchSearch(r, terms) {
+  if (!terms.length) return true;
+  for (var c = 0; c < ALL_COLS.length; c++) {
+    var cell = String(r[ALL_COLS[c]] || "").toLowerCase();
+    var all = true;
+    for (var t = 0; t < terms.length; t++) {
+      if (cell.indexOf(terms[t]) === -1) { all = false; break; }
+    }
+    if (all) return true;
+  }
+  return false;
+}
+
+/* 级联核心：按「其他已选条件 + 搜索词」收窄当前下拉的候选值，并保证当前选中值仍有效 */
+function cascade(key) {
+  var others = KEYS.filter(function (k) { return k !== key; });
+  var terms = searchTerms();
+  var availSet = {};
+  for (var i = 0; i < ROWS.length; i++) {
+    var r = ROWS[i], ok = matchSearch(r, terms);
+    for (var j = 0; j < others.length; j++) {
+      var o = others[j];
+      if (SELS[o].value && r[o] !== SELS[o].value) { ok = false; break; }
+    }
+    if (ok && r[key]) availSet[r[key]] = true;
+  }
+  var avail = [];
+  for (var v in availSet) avail.push(v);
+  avail.sort();
+  var sel = SELS[key];
+  var keep = (sel.value && availSet[sel.value]) ? sel.value : "";
+  var html = '<option value="">全部</option>';
+  for (var m = 0; m < avail.length; m++) {
+    html += '<option value="' + esc(avail[m]) + '">' + esc(avail[m]) + '</option>';
+  }
+  sel.innerHTML = html;
+  sel.value = keep;
+}
+
+function apply() {
+  /* 防御：清掉任何不在全量数据中出现的脏选中值 */
+  for (var i = 0; i < KEYS.length; i++) {
+    var k = KEYS[i], found = false;
+    for (var q = 0; q < ROWS.length; q++) {
+      if (ROWS[q][k] === SELS[k].value) { found = true; break; }
+    }
+    if (SELS[k].value && !found) SELS[k].value = "";
+  }
+  for (var c = 0; c < KEYS.length; c++) cascade(KEYS[c]);
+
+  var terms = searchTerms();
+  var v = { env: SELS.env.value, topic: SELS.topic.value, group: SELS.group.value };
+  var shown = 0;
+  for (var t = 0; t < DATA_TRS.length; t++) {
+    var tr = DATA_TRS[t];
+    var r = ROWS[t];
+    var ok = (!v.env || r.env === v.env) &&
+             (!v.topic || r.topic === v.topic) &&
+             (!v.group || r.group === v.group) &&
+             matchSearch(r, terms);
+    tr.style.display = ok ? "" : "none";
+    if (ok) shown++;
+  }
+  if (shown === 0) {
+    var empty = document.getElementById("empty-row");
+    if (!empty) {
+      empty = document.createElement("tr");
+      empty.id = "empty-row";
+      tbody.appendChild(empty);
+    }
+    empty.innerHTML = '<td class="empty" colspan="99">' + (ROWS.length === 0 ? "暂无积压数据" : "无匹配数据") + '</td>';
+  } else {
+    var old = document.getElementById("empty-row");
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+  }
+  countEl.textContent = "当前显示 " + shown + " / " + ROWS.length + " 条";
+}
+
+function resetFilters() {
+  SELS.env.value = ""; SELS.topic.value = ""; SELS.group.value = "";
+  searchEl.value = "";
+  if (searchBoxEl.className.indexOf("open") !== -1) {
+    searchBoxEl.className = "search-box";
+    searchBtnEl.className = "";
+  }
+  apply();
+}
+
+KEYS.forEach(function (k) { SELS[k].addEventListener("change", apply); });
+var _searchTimer = null;
+searchEl.addEventListener("input", function () {
+  clearTimeout(_searchTimer);
+  _searchTimer = setTimeout(apply, 150);
+});
+searchEl.addEventListener("keydown", function (e) {
+  if ((e.key || e.keyCode) === "Escape") {
+    searchEl.value = "";
+    apply();
+    searchEl.blur();
+  }
+});
+
+/* ==================== 定时触发 rms_backlog.py 与读取 JSON 控制 ==================== */
+var isBusy = false;
+var countdownRemaining = 0;
+var tickTimer = null;
+var lastStatusMode = "ok";
+var lastStatusBaseText = "已就绪";
+
+function setStatus(mode, text, detailTitle) {
+  lastStatusMode = mode;
+  lastStatusBaseText = text;
+  renderStatusText();
+  syncStatusEl.className = "sync-status" + (mode === "ok" ? "" : " " + mode);
+  syncStatusEl.title = detailTitle || text;
+}
+
+function fmtCountdown(sec) {
+  var m = Math.floor(sec / 60);
+  var s = sec % 60;
+  return pad2(m) + ":" + pad2(s);
+}
+
+function renderStatusText() {
+  if (isBusy) {
+    syncTextEl.textContent = lastStatusBaseText;
+    return;
+  }
+  var iv = parseInt(syncIntervalEl.value, 10) || 0;
+  if (iv > 0 && countdownRemaining > 0) {
+    syncTextEl.textContent = lastStatusBaseText + " · " + fmtCountdown(countdownRemaining) + " 后更新";
+  } else {
+    syncTextEl.textContent = lastStatusBaseText;
+  }
+}
+
+function setButtonsDisabled(disabled) {
+  btnTriggerEl.disabled = disabled;
+  btnReloadJsonEl.disabled = disabled;
+}
+
+function buildCacheBustUrl(relPath) {
+  var sep = relPath.indexOf("?") === -1 ? "?" : "&";
+  return relPath + sep + "_t=" + Date.now();
+}
+
+/* 读取目标 JSON（sofamq_lag.json）并渲染 */
+function loadJsonData(manualClick, overrideTimeStr) {
+  if (manualClick && isBusy) return Promise.resolve(null);
+  if (manualClick) {
+    isBusy = true;
+    setButtonsDisabled(true);
+    setStatus("loading", "正在读取 JSON...", CONFIG.jsonPath);
+  }
+  var url = buildCacheBustUrl(CONFIG.jsonPath);
+  return fetch(url, {
+    cache: "no-store",
+    headers: { "Accept": "application/json", "X-Requested-With": "XMLHttpRequest" }
+  })
+    .then(function (resp) {
+      if (resp.status === 401) {
+        if (window.top && window.top !== window) {
+          window.top.location.href = "login.php";
+        } else {
+          window.location.href = "login.php";
+        }
+        throw new Error("未登录或会话已过期，正在跳转到登录页");
+      }
+      if (!resp.ok) {
+        var err = new Error("读取 " + CONFIG.jsonPath + " 失败 (HTTP " + resp.status + ")");
+        err.httpStatus = resp.status;
+        throw err;
+      }
+      var lastMod = resp.headers.get("Last-Modified");
+      var mtimeDate = lastMod ? new Date(lastMod) : null;
+      return resp.json().then(function (json) {
+        return { json: json, mtimeDate: mtimeDate };
+      });
+    })
+    .then(function (res) {
+      var dataset = normalizePayload(res.json);
+      var timeStr = overrideTimeStr || (res.mtimeDate ? fmtDateTime(res.mtimeDate) : "");
+      renderTable(dataset, timeStr);
+      if (manualClick) {
+        setStatus("ok", "已读取最新 JSON", "数据源: " + CONFIG.jsonPath);
+      }
+      return { ok: true, mtimeDate: res.mtimeDate, count: dataset.rows.length };
+    })
+    .catch(function (err) {
+      if (manualClick || ROWS.length === 0) {
+        if (isFileProtocol) {
+          metaEl.textContent = "提示：浏览器禁止 file:// 协议直接 fetch 本地 JSON，请通过 Nginx 或 http:// 访问，或手动选择本地 JSON 预览";
+          var emptyFile = document.getElementById("empty-row");
+          if (emptyFile && ROWS.length === 0) {
+            emptyFile.innerHTML =
+              '<td class="empty" colspan="99" style="line-height:2;color:#555;">' +
+              '当前通过 <b>file://</b> 直接打开页面，浏览器安全策略会拦截读取 <code>' + esc(CONFIG.jsonPath) + '</code>。<br>' +
+              '请部署到服务器 Nginx 访问，或在本地终端执行 <code>python3 -m http.server 8080</code> 后访问 <code>http://127.0.0.1:8080</code>；<br>' +
+              '也可以直接：<button type="button" onclick="openLocalJsonPicker()" style="padding:4px 12px;border:1px solid #1677ff;border-radius:5px;background:#e6f4ff;color:#1677ff;cursor:pointer;font-size:13px;">选择本地 sofamq_lag.json 预览</button>' +
+              '</td>';
+          }
+          setStatus("warn", "file:// 模式受限（可手动选文件）", "浏览器安全策略禁止 file:// 下 fetch 本地文件，请使用 HTTP 访问或点击手动选择 JSON");
+        } else {
+          metaEl.textContent = "读取失败: " + err.message;
+          var empty = document.getElementById("empty-row");
+          if (empty && ROWS.length === 0) {
+            empty.innerHTML = '<td class="empty" colspan="99">无法读取 ' + esc(CONFIG.jsonPath) + '（' + esc(err.message) + '）</td>';
+          }
+          setStatus("err", "JSON 读取失败", err.message);
+        }
+      }
+      return { ok: false, httpStatus: err.httpStatus || 0, error: err.message };
+    })
+    .finally(function () {
+      if (manualClick) {
+        isBusy = false;
+        setButtonsDisabled(false);
+        resetCountdown();
+      }
+    });
+}
+
+/* 请求服务端 trigger.php 执行 rms_backlog.py 生成最新 JSON，随后读取目标 JSON */
+function triggerAndReload(isManualForce) {
+  if (isFileProtocol) {
+    setStatus("warn", "file:// 无法调用 PHP 接口", "请通过 Nginx+PHP 的 http:// 地址访问");
+    return Promise.resolve();
+  }
+  if (isBusy) return Promise.resolve();
+  isBusy = true;
+  setButtonsDisabled(true);
+  setStatus("loading", "正在触发拉取...", "正在调用 " + CONFIG.triggerUrl + " 执行 " + CONFIG.scriptPath);
+
+  var payload = {
+    script: CONFIG.scriptPath,
+    output: CONFIG.jsonPath,
+    config: CONFIG.envConfPath,
+    force: isManualForce ? 1 : 0
+  };
+
+  return fetch(buildCacheBustUrl(CONFIG.triggerUrl), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Accept": "application/json",
+      "X-Requested-With": "XMLHttpRequest"
+    },
+    body: JSON.stringify(payload),
+    cache: "no-store"
+  })
+    .then(function (resp) {
+      if (resp.status === 401) {
+        if (window.top && window.top !== window) {
+          window.top.location.href = "login.php";
+        } else {
+          window.location.href = "login.php";
+        }
+        throw new Error("未登录或会话已过期，正在跳转到登录页");
+      }
+      return resp.text().then(function (txt) {
+        var data = null;
+        try {
+          data = JSON.parse(txt);
+        } catch (_) {
+          /* 若本地使用纯静态服务（未启动 PHP），可能返回 PHP 源码或 404/405 */
+          throw new Error("触发接口不可用 (HTTP " + resp.status + "，请确认在 Nginx+PHP 环境访问)");
+        }
+        if (!resp.ok && (!data || data.ok === undefined)) {
+          throw new Error("触发接口返回 HTTP " + resp.status);
+        }
+        return data;
+      });
+    })
+    .then(function (res) {
+      if (!res || !res.ok) {
+        var msg = (res && res.error) ? res.error : "服务端脚本执行失败";
+        throw new Error(msg);
+      }
+      return loadJsonData(false, res.updated_at || "").then(function (loadRes) {
+        if (loadRes && loadRes.ok) {
+          var label = res.skipped ? "已同步（复用近期数据）" : "拉取更新成功";
+          var detail = "脚本: " + CONFIG.scriptPath + " -> " + CONFIG.jsonPath +
+                       (res.duration_ms ? ("，耗时 " + res.duration_ms + "ms") : "") +
+                       (res.warning ? ("\n部分告警: " + res.warning) : "");
+          setStatus(res.warning ? "warn" : "ok", label, detail);
+        }
+      });
+    })
+    .catch(function (err) {
+      /* 即使触发失败（例如本地电脑无法连通内网网关），仍重读一次已有 JSON 确保展示不中断 */
+      return loadJsonData(false).then(function () {
+        setStatus("warn", "触发未成功（展示已有JSON）", err.message);
+      });
+    })
+    .finally(function () {
+      isBusy = false;
+      setButtonsDisabled(false);
+      resetCountdown();
+    });
+}
+
+function resetCountdown() {
+  var iv = parseInt(syncIntervalEl.value, 10) || 0;
+  countdownRemaining = iv > 0 ? iv : 0;
+  renderStatusText();
+}
+
+function initIntervalSelector() {
+  var targetVal = String(CONFIG.refreshIntervalSec || 0);
+  var exists = false;
+  for (var i = 0; i < syncIntervalEl.options.length; i++) {
+    if (syncIntervalEl.options[i].value === targetVal) {
+      exists = true;
+      break;
+    }
+  }
+  if (!exists && CONFIG.refreshIntervalSec > 0) {
+    var opt = document.createElement("option");
+    opt.value = targetVal;
+    opt.textContent = CONFIG.refreshIntervalSec + "秒";
+    syncIntervalEl.appendChild(opt);
+  }
+  syncIntervalEl.value = targetVal;
+  syncIntervalEl.addEventListener("change", function () {
+    CONFIG.refreshIntervalSec = parseInt(syncIntervalEl.value, 10) || 0;
+    resetCountdown();
+  });
+}
+
+function startScheduler() {
+  if (tickTimer) clearInterval(tickTimer);
+  resetCountdown();
+  tickTimer = setInterval(function () {
+    if (isBusy) return;
+    var iv = parseInt(syncIntervalEl.value, 10) || 0;
+    if (iv <= 0) return;
+    countdownRemaining--;
+    if (countdownRemaining <= 0) {
+      triggerAndReload(false);
+    } else {
+      renderStatusText();
+    }
+  }, 1000);
+}
+
+/* 页面启动：先秒开读取已有 sofamq_lag.json；若文件不存在或已过期则后台触发一次更新 */
+(function bootstrap() {
+  initIntervalSelector();
+  startScheduler();
+  setStatus("loading", "正在加载数据...", CONFIG.jsonPath);
+
+  loadJsonData(false).then(function (res) {
+    if (!res || !res.ok) {
+      /* 初次部署若尚无 sofamq_lag.json (404)，立即触发服务端生成 */
+      if (res && res.httpStatus === 404) {
+        triggerAndReload(true);
+      }
+      return;
+    }
+    setStatus("ok", "已加载已有数据", "数据源: " + CONFIG.jsonPath);
+
+    var iv = parseInt(syncIntervalEl.value, 10) || 0;
+    if (CONFIG.triggerIfStaleOnLoad && iv > 0 && res.mtimeDate) {
+      var ageSec = (Date.now() - res.mtimeDate.getTime()) / 1000;
+      if (ageSec >= iv) {
+        triggerAndReload(false);
+      }
+    }
+  });
+})();
+</script>
+</body>
+</html>

@@ -16,7 +16,33 @@ if (!file_exists($treeFile)) {
     }
 }
 
-$fileFound = file_exists($treeFile) && is_readable($treeFile);
+clearstatcache(true, $treeFile);
+$dirPath = dirname($treeFile);
+$dirExists = file_exists($dirPath);
+$dirReadable = $dirExists && is_readable($dirPath) && is_executable($dirPath);
+$fileExists = file_exists($treeFile);
+$fileReadable = $fileExists && is_readable($treeFile);
+$fileFound = $fileExists && $fileReadable;
+
+$permError = '';
+if (!$fileFound) {
+    $phpUser = function_exists('posix_getpwuid') && function_exists('posix_geteuid') 
+        ? posix_getpwuid(posix_geteuid())['name'] 
+        : get_current_user();
+    
+    if (!$dirExists) {
+        $permError = "目录 <code>" . htmlspecialchars($dirPath) . "</code> 不存在。";
+    } elseif (!$dirReadable) {
+        $dirPerms = substr(sprintf('%o', fileperms($dirPath)), -4);
+        $permError = "<strong>权限不足</strong>：PHP 进程用户 (<code>" . htmlspecialchars($phpUser) . "</code>) 无法访问目录 <code>" . htmlspecialchars($dirPath) . "</code> (目录当前权限: <code>" . $dirPerms . "</code>)。<br>请在终端执行以下命令开放权限：<br><pre style='margin-top:6px; background:#f8fafc; border:1px solid #cbd5e1; padding:6px 10px; border-radius:4px;'>chmod -R 755 " . htmlspecialchars($dirPath) . "</pre>";
+    } elseif (!$fileExists) {
+        $permError = "目录可访问，但在 <code>" . htmlspecialchars($dirPath) . "</code> 下未找到 <code>repository.tree</code> 文件。请确认文件名大小写与位置。";
+    } elseif (!$fileReadable) {
+        $filePerms = substr(sprintf('%o', fileperms($treeFile)), -4);
+        $permError = "<strong>文件不可读</strong>：文件存在但 PHP 进程用户 (<code>" . htmlspecialchars($phpUser) . "</code>) 无读取权限 (当前权限: <code>" . $filePerms . "</code>)。<br>请执行：<br><pre style='margin-top:6px; background:#f8fafc; border:1px solid #cbd5e1; padding:6px 10px; border-radius:4px;'>chmod 644 " . htmlspecialchars($treeFile) . "</pre>";
+    }
+}
+
 $fileMtime = $fileFound ? filemtime($treeFile) : 0;
 $rawContent = $fileFound ? file_get_contents($treeFile) : '';
 
@@ -30,7 +56,7 @@ if (($isCurl || $isRaw || $wantsPlain) && !isset($_GET['html'])) {
     if ($fileFound) {
         echo $rawContent;
     } else {
-        echo "Error: repository.tree not found at " . $treeFile . "\n";
+        echo "Error: repository.tree not accessible. " . strip_tags($permError) . "\n";
     }
     exit;
 }
@@ -120,6 +146,37 @@ if ($fileFound && !empty($rawContent)) {
 
     $treeNodes = $parsedItems;
 }
+
+// 将扁平节点转换为嵌套树结构（供前端折叠渲染）
+$nestedTree = [];
+$fileTotal = 0;
+$dirTotal = 0;
+if (!empty($treeNodes)) {
+    $stack = [];
+    $root = ['c' => []];
+    $stack[0] = &$root;
+    foreach ($treeNodes as $node) {
+        $lvl = $node['level'];
+        $entry = [
+            'n' => rtrim($node['name'], '/'),
+            'd' => $node['is_dir'] ? 1 : 0,
+            'p' => $node['full_path'],
+            'u' => $node['download_url'],
+            'c' => []
+        ];
+        if ($node['is_dir']) { $dirTotal++; } else { $fileTotal++; }
+        // 找到父级（若层级跳跃，回退到最近的上级）
+        $parentLvl = $lvl - 1;
+        while ($parentLvl > 0 && !isset($stack[$parentLvl])) { $parentLvl--; }
+        $stack[$parentLvl]['c'][] = $entry;
+        $idx = count($stack[$parentLvl]['c']) - 1;
+        // 清理更深层级的引用
+        foreach (array_keys($stack) as $k) { if ($k >= $lvl) unset($stack[$k]); }
+        $stack[$lvl] = &$stack[$parentLvl]['c'][$idx];
+    }
+    unset($stack);
+    $nestedTree = $root['c'];
+}
 ?>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -129,444 +186,309 @@ if ($fileFound && !empty($rawContent)) {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>介质源速览 - MIDAS</title>
     <link rel="icon" href="images/favicon.ico" type="image/x-icon">
-    <link rel="stylesheet" href="js/bootstrap/css/bootstrap.min.css">
-    <link rel="stylesheet" href="css/reset.css">
-    <link rel="stylesheet" href="css/iconfont.css">
-    <link rel="stylesheet" href="css/main.css">
-    <script src="js/jquery-1.12.4.min.js"></script>
     <style>
+        * { box-sizing: border-box; }
         body {
-            background-color: #f4f6f9;
-            padding: 20px 25px;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-            color: #333;
-        }
-        .repo-card {
+            margin: 0;
+            padding: 20px 28px;
             background: #fff;
-            border-radius: 8px;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.05);
-            padding: 20px 24px;
-            margin-bottom: 20px;
-        }
-        .page-title {
-            font-size: 20px;
-            font-weight: 600;
-            color: #1f2937;
-            margin: 0 0 16px 0;
-            display: flex;
-            align-items: center;
-            gap: 10px;
-        }
-        .page-title i {
-            color: #1890ff;
-            font-size: 22px;
-        }
-        .meta-bar {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 20px;
-            background: #f8fafc;
-            border: 1px solid #e2e8f0;
-            border-radius: 6px;
-            padding: 12px 16px;
-            margin-bottom: 18px;
-            font-size: 13px;
-        }
-        .meta-item strong {
-            color: #64748b;
-            margin-right: 6px;
-        }
-        .meta-item span, .meta-item a {
-            color: #0f172a;
-            font-weight: 500;
-        }
-        .meta-item a {
-            color: #1890ff;
-            text-decoration: none;
-        }
-        .meta-item a:hover {
-            text-decoration: underline;
-        }
-        .action-bar {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 16px;
-            flex-wrap: wrap;
-            gap: 10px;
-        }
-        .search-wrap {
-            position: relative;
-            flex: 1;
-            max-width: 450px;
-        }
-        .search-wrap input {
-            width: 100%;
-            height: 36px;
-            padding: 6px 12px 6px 34px;
-            font-size: 13px;
-            border: 1px solid #d1d5db;
-            border-radius: 6px;
-            outline: none;
-            transition: all 0.2s;
-        }
-        .search-wrap input:focus {
-            border-color: #1890ff;
-            box-shadow: 0 0 0 2px rgba(24,144,255,0.2);
-        }
-        .search-icon {
-            position: absolute;
-            left: 10px;
-            top: 50%;
-            transform: translateY(-50%);
-            color: #9ca3af;
+            color: #333;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
             font-size: 14px;
         }
-        .btn-view-toggle {
-            height: 36px;
-            padding: 0 14px;
-            background: #fff;
-            border: 1px solid #d1d5db;
-            border-radius: 6px;
-            color: #374151;
-            font-size: 13px;
-            cursor: pointer;
-            transition: all 0.2s;
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
+        .repo-header { display: flex; align-items: baseline; gap: 14px; margin-bottom: 18px; }
+        .repo-header h1 { font-size: 22px; font-weight: 700; margin: 0; color: #1f2329; }
+        .repo-header .sub { color: #646a73; font-size: 15px; }
+        .repo-header .sub b { color: #1f2329; font-weight: 600; }
+
+        .toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+        .search-box { position: relative; width: 360px; }
+        .search-box input {
+            width: 100%; height: 34px; padding: 0 36px 0 12px;
+            border: 1px solid #dcdfe6; border-radius: 4px; font-size: 13px; outline: none;
+            transition: border-color .2s;
         }
-        .btn-view-toggle:hover, .btn-view-toggle.active {
-            color: #1890ff;
-            border-color: #1890ff;
-            background: #e6f7ff;
+        .search-box input:focus { border-color: #409eff; }
+        .search-box svg { position: absolute; right: 10px; top: 9px; width: 16px; height: 16px; color: #909399; }
+        .btn {
+            height: 34px; padding: 0 14px; border: 1px solid #dcdfe6; border-radius: 4px;
+            background: #fff; color: #606266; font-size: 13px; cursor: pointer;
         }
-        /* 树形代码区域 */
-        .tree-container {
-            background: #1e1e1e;
-            color: #d4d4d4;
-            border-radius: 6px;
-            padding: 16px 20px;
-            font-family: "Consolas", "Monaco", "Menlo", "Courier New", monospace;
-            font-size: 13px;
-            line-height: 1.8;
-            overflow-x: auto;
-            box-shadow: inset 0 1px 3px rgba(0,0,0,0.3);
+        .btn:hover { color: #409eff; border-color: #c6e2ff; background: #ecf5ff; }
+
+        .meta { color: #909399; font-size: 12px; margin: 4px 0 16px; display: flex; gap: 18px; flex-wrap: wrap; }
+        .meta a { color: #409eff; text-decoration: none; }
+        .meta a:hover { text-decoration: underline; }
+
+        /* ============ 树 ============ */
+        .tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+        .tree ul { margin-left: 9px; padding-left: 18px; }
+        .tree li { position: relative; }
+        /* 子级引导线：竖线 + 横线 */
+        .tree ul > li::before {
+            content: ""; position: absolute; left: -18px; top: 0; bottom: 0;
+            border-left: 1px solid #dcdfe6;
         }
-        .tree-line {
-            white-space: pre;
-            transition: background 0.15s;
-            padding: 1px 4px;
-            border-radius: 3px;
-            display: block;
+        .tree ul > li:last-child::before { bottom: auto; height: 17px; }
+        .tree ul > li::after {
+            content: ""; position: absolute; left: -18px; top: 17px; width: 14px;
+            border-top: 1px solid #dcdfe6;
         }
-        .tree-line:hover {
-            background: rgba(255,255,255,0.08);
+        .row {
+            display: flex; align-items: center; height: 34px; padding: 0 8px 0 2px;
+            border-radius: 3px; cursor: pointer; user-select: none; white-space: nowrap;
         }
-        .tree-glyph {
-            color: #6e7681;
-            user-select: none;
+        .row:hover { background: #f5f7fa; }
+        .row.active { background: #d9ecff; }
+        .caret {
+            width: 18px; height: 18px; flex: 0 0 18px; display: inline-flex;
+            align-items: center; justify-content: center; color: #606266;
+            transition: transform .15s;
         }
-        .dir-label {
-            color: #e5c07b;
-            font-weight: 600;
-            user-select: text;
+        .caret svg { width: 12px; height: 12px; }
+        li.open > .row .caret { transform: rotate(90deg); }
+        .caret.empty { visibility: hidden; }
+        .icon { width: 18px; height: 18px; flex: 0 0 18px; margin: 0 8px 0 4px; color: #4e5969; }
+        .name { font-size: 14px; color: #1f2329; }
+        .file-link { color: #1f2329; text-decoration: none; }
+        .row:hover .file-link { color: #409eff; }
+        .actions { margin-left: 14px; display: none; gap: 6px; }
+        .row:hover .actions { display: inline-flex; }
+        .actions a, .actions span {
+            font-size: 12px; color: #409eff; text-decoration: none; padding: 1px 6px;
+            border: 1px solid #c6e2ff; border-radius: 3px; background: #ecf5ff; cursor: pointer;
         }
-        .file-link {
-            color: #61afef;
-            text-decoration: none;
-            font-weight: 500;
-            padding: 1px 4px;
-            border-radius: 3px;
-            transition: all 0.15s;
+        .actions a:hover, .actions span:hover { background: #409eff; color: #fff; }
+        .count { margin-left: 8px; color: #c0c4cc; font-size: 12px; }
+        mark { background: #ffe58f; color: inherit; padding: 0 1px; border-radius: 2px; }
+        .empty-tip { color: #909399; padding: 30px 0; text-align: center; }
+        .alert {
+            background: #fdf6ec; border: 1px solid #faecd8; color: #b88230; border-radius: 4px;
+            padding: 12px 16px; font-size: 13px; line-height: 1.7;
         }
-        .file-link:hover {
-            color: #ffffff;
-            background: #1890ff;
-            text-decoration: none;
-        }
-        .download-badge {
-            font-size: 11px;
-            color: #98c379;
-            margin-left: 8px;
-            opacity: 0.8;
-            user-select: none;
-        }
-        .copy-btn {
-            font-size: 11px;
-            color: #abb2bf;
-            background: transparent;
-            border: 1px solid #4b5263;
-            border-radius: 3px;
-            padding: 0 4px;
-            margin-left: 6px;
-            cursor: pointer;
-            display: none;
-        }
-        .tree-line:hover .copy-btn {
-            display: inline-block;
-        }
-        .copy-btn:hover {
-            color: #fff;
-            border-color: #61afef;
-        }
-        .tree-summary {
-            color: #98c379;
-            font-weight: 600;
-            margin-top: 14px;
-            padding-top: 10px;
-            border-top: 1px dashed #3e4451;
-        }
-        /* 表格清单模式 */
-        .table-view-container {
-            display: none;
-        }
-        .table-modern {
-            width: 100%;
-            border-collapse: collapse;
-            font-size: 13px;
-        }
-        .table-modern th {
-            background: #f8fafc;
-            color: #475569;
-            font-weight: 600;
-            padding: 10px 14px;
-            border-bottom: 2px solid #e2e8f0;
-            text-align: left;
-        }
-        .table-modern td {
-            padding: 10px 14px;
-            border-bottom: 1px solid #e2e8f0;
-            color: #1e293b;
-        }
-        .table-modern tr:hover td {
-            background: #f1f5f9;
-        }
-        .btn-download-sm {
-            padding: 4px 10px;
-            background: #1890ff;
-            color: #fff;
-            border-radius: 4px;
-            font-size: 12px;
-            text-decoration: none;
-            display: inline-flex;
-            align-items: center;
-            gap: 4px;
-        }
-        .btn-download-sm:hover {
-            background: #096dd9;
-            color: #fff;
-            text-decoration: none;
-        }
-        .highlight {
-            background: #ffe58f !important;
-            color: #000 !important;
-            border-radius: 2px;
-        }
-        .empty-tip {
-            text-align: center;
-            padding: 40px;
-            color: #9ca3af;
+        .alert pre { background: #fff; border: 1px solid #ebeef5; padding: 4px 8px; border-radius: 3px; margin: 6px 0 0; }
+        .toast {
+            position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
+            background: #f0f9eb; color: #67c23a; border: 1px solid #e1f3d8;
+            padding: 8px 18px; border-radius: 4px; font-size: 13px; display: none; z-index: 99;
         }
     </style>
 </head>
 <body>
-
-    <div class="repo-card">
-        <h1 class="page-title">
-            <i class="iconfont icon-previewright"></i>
-            <span>介质源速览 (Repository Explorer)</span>
-        </h1>
-
-        <!-- 数据状态与获取时间条 -->
-        <div class="meta-bar">
-            <div class="meta-item">
-                <strong>数据文件：</strong>
-                <span><?php echo htmlspecialchars($treeFile); ?></span>
-            </div>
-            <div class="meta-item">
-                <strong>介质机前置 URL：</strong>
-                <?php if (!empty($baseUrl)): ?>
-                    <a href="<?php echo htmlspecialchars($baseUrl); ?>" target="_blank"><?php echo htmlspecialchars($baseUrl); ?></a>
-                <?php else: ?>
-                    <span style="color:#d9534f;">未配置</span>
-                <?php endif; ?>
-            </div>
-            <div class="meta-item">
-                <strong>服务器根目录：</strong>
-                <span><?php echo htmlspecialchars($rootPath ?: '--'); ?></span>
-            </div>
-            <div class="meta-item">
-                <strong>数据更新时间：</strong>
-                <span id="dataFetchTime">--</span>
-            </div>
-        </div>
-
-        <?php if (!$fileFound): ?>
-            <div class="alert alert-warning" style="margin-top:15px;">
-                <strong>提示：</strong> 尚未在 <code><?php echo htmlspecialchars($treeFile); ?></code> 找到介质树文件。请先运行采集同步脚本生成该文件。
-            </div>
-        <?php else: ?>
-            <!-- 控制与检索栏 -->
-            <div class="action-bar">
-                <div class="search-wrap">
-                    <span class="search-icon">🔍</span>
-                    <input type="text" id="filterInput" placeholder="输入关键词实时过滤文件名或目录..." oninput="filterNodes()">
-                </div>
-                <div style="display:flex; gap:8px;">
-                    <button class="btn-view-toggle active" id="btnTree" onclick="switchView('tree')">
-                        🌲 树状视图
-                    </button>
-                    <button class="btn-view-toggle" id="btnList" onclick="switchView('list')">
-                        📋 文件清单
-                    </button>
-                    <button class="btn-view-toggle" onclick="location.reload()">
-                        🔄 刷新
-                    </button>
-                </div>
-            </div>
-
-            <!-- 视图 1：经典树状图模式 -->
-            <div class="tree-container" id="treeView">
-                <div style="color:#61afef; font-weight:600; margin-bottom:6px;">
-                    📁 <?php echo htmlspecialchars($rootPath ?: 'Root'); ?>
-                </div>
-                <div id="treeLinesList">
-                    <?php foreach ($treeNodes as $idx => $node): ?>
-                        <div class="tree-line" data-name="<?php echo htmlspecialchars(strtolower($node['name'])); ?>" data-path="<?php echo htmlspecialchars(strtolower($node['full_path'])); ?>">
-                            <span class="tree-glyph"><?php echo htmlspecialchars($node['raw_prefix']); ?></span>
-                            <?php if ($node['is_dir']): ?>
-                                <span class="dir-label">📁 <?php echo htmlspecialchars($node['name']); ?></span>
-                            <?php else: ?>
-                                <span>📄 </span><a href="<?php echo htmlspecialchars($node['download_url']); ?>" class="file-link" target="_blank" download title="点击直接下载: <?php echo htmlspecialchars($node['download_url']); ?>"><?php echo htmlspecialchars($node['name']); ?></a>
-                                <span class="download-badge">⬇️ 可下载</span>
-                                <button type="button" class="copy-btn" onclick="copyLink('<?php echo htmlspecialchars($node['download_url']); ?>', this)">复制链接</button>
-                            <?php endif; ?>
-                        </div>
-                    <?php endforeach; ?>
-                </div>
-
-                <?php if (!empty($summaryText)): ?>
-                    <div class="tree-summary">📊 <?php echo htmlspecialchars($summaryText); ?></div>
-                <?php endif; ?>
-            </div>
-
-            <!-- 视图 2：表格平铺清单模式 -->
-            <div class="table-view-container" id="listView">
-                <table class="table-modern">
-                    <thead>
-                        <tr>
-                            <th style="width: 50px;">#</th>
-                            <th style="width: 280px;">文件名</th>
-                            <th>相对路径</th>
-                            <th style="width: 130px; text-align: center;">操作</th>
-                        </tr>
-                    </thead>
-                    <tbody id="listTableBody">
-                        <?php 
-                        $fileCount = 0;
-                        foreach ($treeNodes as $node): 
-                            if ($node['is_dir']) continue;
-                            $fileCount++;
-                        ?>
-                            <tr class="list-row" data-name="<?php echo htmlspecialchars(strtolower($node['name'])); ?>" data-path="<?php echo htmlspecialchars(strtolower($node['full_path'])); ?>">
-                                <td><?php echo $fileCount; ?></td>
-                                <td><strong>📄 <?php echo htmlspecialchars($node['name']); ?></strong></td>
-                                <td><code style="color:#475569; background:#f1f5f9; padding:2px 6px; border-radius:3px;"><?php echo htmlspecialchars($node['full_path']); ?></code></td>
-                                <td style="text-align: center;">
-                                    <a href="<?php echo htmlspecialchars($node['download_url']); ?>" target="_blank" download class="btn-download-sm">
-                                        ⬇️ 下载
-                                    </a>
-                                </td>
-                            </tr>
-                        <?php endforeach; ?>
-                        <?php if ($fileCount === 0): ?>
-                            <tr><td colspan="4" class="empty-tip">暂无可下载的文件</td></tr>
-                        <?php endif; ?>
-                    </tbody>
-                </table>
-            </div>
-
-        <?php endif; ?>
+    <div class="repo-header">
+        <h1>介质源</h1>
+        <span class="sub">提供 <b><?php echo (int)$fileTotal; ?></b> 个介质文件，<b><?php echo (int)$dirTotal; ?></b> 个目录</span>
     </div>
 
-    <script>
-        // 本地更新时间格式化
-        (function() {
-            var mtime = <?php echo (int)$fileMtime; ?>;
-            if (mtime > 0) {
-                var d = new Date(mtime * 1000);
-                var Y = d.getFullYear();
-                var M = String(d.getMonth() + 1).padStart(2, "0");
-                var D = String(d.getDate()).padStart(2, "0");
-                var h = String(d.getHours()).padStart(2, "0");
-                var m = String(d.getMinutes()).padStart(2, "0");
-                var el = document.getElementById("dataFetchTime");
-                if (el) el.textContent = Y + "-" + M + "-" + D + " " + h + ":" + m;
-            }
-        })();
+    <?php if (!$fileFound): ?>
+        <div class="alert">
+            <strong>⚠️ 介质树文件无法读取</strong><br>
+            <?php echo $permError; ?>
+        </div>
+    <?php else: ?>
+        <div class="toolbar">
+            <div class="search-box">
+                <input type="text" id="searchInput" placeholder="请输入文件名或路径关键字" autocomplete="off">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            </div>
+            <button class="btn" onclick="expandAll()">全部展开</button>
+            <button class="btn" onclick="collapseAll()">全部折叠</button>
+        </div>
+        <div class="meta">
+            <span>介质源地址：<?php if ($baseUrl): ?><a href="<?php echo htmlspecialchars($baseUrl); ?>/" target="_blank"><?php echo htmlspecialchars($baseUrl); ?>/</a><?php else: ?>未配置<?php endif; ?></span>
+            <span>服务器目录：<?php echo htmlspecialchars($rootPath ?: '--'); ?></span>
+            <span>数据更新时间：<span id="dataFetchTime">--</span></span>
+        </div>
 
-        // 切换树状视图 / 列表清单
-        function switchView(type) {
-            if (type === 'tree') {
-                document.getElementById('treeView').style.display = 'block';
-                document.getElementById('listView').style.display = 'none';
-                document.getElementById('btnTree').classList.add('active');
-                document.getElementById('btnList').classList.remove('active');
-            } else {
-                document.getElementById('treeView').style.display = 'none';
-                document.getElementById('listView').style.display = 'block';
-                document.getElementById('btnList').classList.add('active');
-                document.getElementById('btnTree').classList.remove('active');
-            }
+        <ul class="tree" id="tree"></ul>
+        <div class="empty-tip" id="emptyTip" style="display:none;">未找到匹配的文件或目录</div>
+    <?php endif; ?>
+
+    <div class="toast" id="toast">已复制下载链接</div>
+
+<script>
+var TREE = <?php echo json_encode($nestedTree, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP); ?>;
+
+// ---------- 图标 ----------
+var ICONS = {
+    caret: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 6l6 6-6 6"/></svg>',
+    repo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3.5" y="3.5" width="17" height="17" rx="1.5"/><path d="M9 8.5h6"/></svg>',
+    folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6.5a1.5 1.5 0 0 1 1.5-1.5h4.6l2 2.2h8.4A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>',
+    folderOpen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 18.5V6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2.2h7.4A1.5 1.5 0 0 1 20 8.7V10"/><path d="M3 18.5l2.6-7.3A1.5 1.5 0 0 1 7 10.2h14l-2.8 8.6a1.5 1.5 0 0 1-1.4 1.2H4.5A1.5 1.5 0 0 1 3 18.5z"/></svg>',
+    file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5"/></svg>',
+    zip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5"/><text x="12" y="17.5" text-anchor="middle" font-size="6" font-weight="700" fill="currentColor" stroke="none">ZIP</text></svg>'
+};
+var ARCHIVE_RE = /\.(zip|tar|gz|tgz|bz2|xz|7z|rar|jar|war|ear)$/i;
+
+function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+        return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c];
+    });
+}
+function highlight(name, kw) {
+    if (!kw) return esc(name);
+    var i = name.toLowerCase().indexOf(kw);
+    if (i < 0) return esc(name);
+    return esc(name.slice(0, i)) + '<mark>' + esc(name.slice(i, i + kw.length)) + '</mark>' + esc(name.slice(i + kw.length));
+}
+function countFiles(node) {
+    if (!node.d) return 1;
+    var n = 0;
+    for (var i = 0; i < node.c.length; i++) n += countFiles(node.c[i]);
+    return n;
+}
+
+// ---------- 渲染 ----------
+function buildNode(node, depth, kw, forceOpen) {
+    var li = document.createElement('li');
+    li._node = node;
+    li._depth = depth;
+    var hasChildren = node.d && node.c.length > 0;
+    var iconHtml;
+    if (node.d) {
+        iconHtml = depth === 0 ? ICONS.repo : ICONS.folder;
+    } else {
+        iconHtml = ARCHIVE_RE.test(node.n) ? ICONS.zip : ICONS.file;
+    }
+
+    var html = '<div class="row" title="' + esc(node.p) + '">' +
+        '<span class="caret' + (hasChildren ? '' : ' empty') + '">' + ICONS.caret + '</span>' +
+        '<span class="icon">' + iconHtml + '</span>';
+    if (node.d) {
+        html += '<span class="name">' + highlight(node.n, kw) + '</span>' +
+                '<span class="count">' + countFiles(node) + ' 个文件</span>';
+    } else {
+        html += '<a class="name file-link" href="' + esc(node.u) + '" download target="_blank">' + highlight(node.n, kw) + '</a>' +
+                '<span class="actions">' +
+                '<a href="' + esc(node.u) + '" download target="_blank">下载</a>' +
+                '<span data-copy="' + esc(node.u) + '">复制链接</span>' +
+                '</span>';
+    }
+    html += '</div>';
+    li.innerHTML = html;
+
+    if (forceOpen && hasChildren) {
+        openNode(li, kw, true);
+    }
+    return li;
+}
+
+function renderChildren(li, kw, forceOpen) {
+    var ul = document.createElement('ul');
+    var children = li._filtered || li._node.c;
+    for (var i = 0; i < children.length; i++) {
+        ul.appendChild(buildNode(children[i], li._depth + 1, kw, forceOpen));
+    }
+    li.appendChild(ul);
+}
+
+function openNode(li, kw, forceOpen) {
+    if (!li.querySelector(':scope > ul')) renderChildren(li, kw, forceOpen);
+    li.classList.add('open');
+    li.querySelector(':scope > ul').style.display = '';
+    if (li._node.d && li._depth > 0) li.querySelector(':scope > .row .icon').innerHTML = ICONS.folderOpen;
+}
+function closeNode(li) {
+    li.classList.remove('open');
+    var ul = li.querySelector(':scope > ul');
+    if (ul) ul.style.display = 'none';
+    if (li._node.d && li._depth > 0) li.querySelector(':scope > .row .icon').innerHTML = ICONS.folder;
+}
+
+function renderTree(nodes, kw, forceOpen) {
+    var tree = document.getElementById('tree');
+    tree.innerHTML = '';
+    for (var i = 0; i < nodes.length; i++) {
+        tree.appendChild(buildNode(nodes[i], 0, kw, forceOpen));
+    }
+    document.getElementById('emptyTip').style.display = nodes.length ? 'none' : 'block';
+}
+
+// ---------- 搜索过滤：保留命中节点及其祖先 ----------
+function filterTree(nodes, kw) {
+    var out = [];
+    for (var i = 0; i < nodes.length; i++) {
+        var n = nodes[i];
+        var selfHit = n.n.toLowerCase().indexOf(kw) !== -1;
+        if (n.d) {
+            var kids = selfHit ? n.c : filterTree(n.c, kw);
+            if (selfHit || kids.length) out.push({n: n.n, d: 1, p: n.p, u: n.u, c: kids});
+        } else if (selfHit || n.p.toLowerCase().indexOf(kw) !== -1) {
+            out.push(n);
         }
+    }
+    return out;
+}
 
-        // 实时过滤搜索
-        function filterNodes() {
-            var keyword = document.getElementById('filterInput').value.trim().toLowerCase();
-            var treeLines = document.querySelectorAll('.tree-line');
-            var listRows = document.querySelectorAll('.list-row');
+// ---------- 交互 ----------
+var treeEl = document.getElementById('tree');
+if (treeEl) {
+    treeEl.addEventListener('click', function (e) {
+        var copy = e.target.closest('[data-copy]');
+        if (copy) { copyLink(copy.getAttribute('data-copy')); e.stopPropagation(); return; }
+        if (e.target.closest('a')) return; // 下载链接直接放行
 
-            // 过滤树状图
-            treeLines.forEach(function(line) {
-                var name = line.getAttribute('data-name') || '';
-                var path = line.getAttribute('data-path') || '';
-                if (keyword === '' || name.indexOf(keyword) !== -1 || path.indexOf(keyword) !== -1) {
-                    line.style.display = 'block';
-                } else {
-                    line.style.display = 'none';
-                }
-            });
+        var row = e.target.closest('.row');
+        if (!row) return;
+        var li = row.parentNode;
+        var prev = treeEl.querySelector('.row.active');
+        if (prev) prev.classList.remove('active');
+        row.classList.add('active');
 
-            // 过滤清单表格
-            listRows.forEach(function(row) {
-                var name = row.getAttribute('data-name') || '';
-                var path = row.getAttribute('data-path') || '';
-                if (keyword === '' || name.indexOf(keyword) !== -1 || path.indexOf(keyword) !== -1) {
-                    row.style.display = '';
-                } else {
-                    row.style.display = 'none';
-                }
-            });
+        if (li._node.d && li._node.c.length) {
+            if (li.classList.contains('open')) closeNode(li); else openNode(li, currentKw, false);
         }
+    });
 
-        // 复制链接快捷功能
-        function copyLink(url, btn) {
-            if (!url) return;
-            navigator.clipboard.writeText(url).then(function() {
-                var original = btn.textContent;
-                btn.textContent = '已复制!';
-                btn.style.color = '#98c379';
-                btn.style.borderColor = '#98c379';
-                setTimeout(function() {
-                    btn.textContent = original;
-                    btn.style.color = '';
-                    btn.style.borderColor = '';
-                }, 1500);
-            }).catch(function(err) {
-                prompt("请手动复制下载地址：", url);
-            });
-        }
-    </script>
+    var currentKw = '';
+    var timer = null;
+    document.getElementById('searchInput').addEventListener('input', function () {
+        var v = this.value.trim().toLowerCase();
+        clearTimeout(timer);
+        timer = setTimeout(function () {
+            currentKw = v;
+            if (!v) renderTree(TREE, '', false);
+            else renderTree(filterTree(TREE, v), v, true);
+        }, 200);
+    });
+
+    renderTree(TREE, '', false);
+}
+
+function expandAll() {
+    var data = currentKw ? filterTree(TREE, currentKw) : TREE;
+    renderTree(data, currentKw, true);
+}
+function collapseAll() {
+    var data = currentKw ? filterTree(TREE, currentKw) : TREE;
+    renderTree(data, currentKw, false);
+}
+
+function copyLink(url) {
+    var done = function () {
+        var t = document.getElementById('toast');
+        t.style.display = 'block';
+        setTimeout(function () { t.style.display = 'none'; }, 1500);
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(url).then(done, function () { prompt('请手动复制下载地址：', url); });
+    } else {
+        // 非 HTTPS 环境兼容
+        var ta = document.createElement('textarea');
+        ta.value = url; document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); done(); } catch (err) { prompt('请手动复制下载地址：', url); }
+        document.body.removeChild(ta);
+    }
+}
+
+(function () {
+    var mtime = <?php echo (int)$fileMtime; ?>;
+    var el = document.getElementById('dataFetchTime');
+    if (mtime > 0 && el) {
+        var d = new Date(mtime * 1000), p = function (x) { return String(x).padStart(2, '0'); };
+        el.textContent = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+    }
+})();
+</script>
 </body>
 </html>

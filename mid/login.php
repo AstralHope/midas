@@ -54,11 +54,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <div class="main_wrap">
         <div class="header">
             <a href="#" class="logo"><img src="images/logo04.png" alt=""></a>
-            <div class="copyright">CopyRight © 2024 交通银行数据中心系统部中间件条线<br>All Rights Reserved</div>
+            <div class="copyright">
+  Copyright © 2024-<span id="current-year">2027</span> 交通银行数据中心系统部中间件条线<br>
+  All Rights Reserved
+</div>
         </div>
 
         <div class="login_form_con">
-            <div class="login_title"></div>
+            <div class="login_title">中间件MIDAS</div>
             <?php if (!empty($error_msg)): ?>
                 <div class="error_tip"><?php echo htmlspecialchars($error_msg); ?></div>
             <?php endif; ?>
@@ -72,7 +75,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         </div>
 
     </div> 
-
+  <script>
+    document.getElementById('current-year').textContent = new Date().getFullYear();
+  </script>
 </body>
 
 </html>
