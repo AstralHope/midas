@@ -12,6 +12,9 @@ services:
       context: ./php
       dockerfile: Dockerfile
     container_name: midas_php_app
+    user: "8000:8000"
+    environment:
+      - TZ=Asia/Shanghai
     volumes:
       - ../mid:/usr/nginx/deskecc/mid 
       - ../data/deskecc:/data/deskecc
@@ -38,6 +41,8 @@ services:
       context: ./nginx
       dockerfile: Dockerfile
     container_name: midas_nginx_web
+    environment:
+      - TZ=Asia/Shanghai
     # 映射主机 8080 端口到容器 Nginx 监听的 8088 端口
     ports:
       # 宿主机 9019 -> 容器 9019 (主应用及反向代理)

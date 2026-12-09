@@ -645,7 +645,8 @@ function triggerAndReload(isManualForce) {
         var msg = (res && res.error) ? res.error : "服务端脚本执行失败";
         throw new Error(msg);
       }
-      return loadJsonData(false, res.updated_at || "").then(function (loadRes) {
+      var overrideTime = res.mtime ? fmtDateTime(new Date(Number(res.mtime) * 1000)) : (res.updated_at || "");
+      return loadJsonData(false, overrideTime).then(function (loadRes) {
         if (loadRes && loadRes.ok) {
           var label = res.skipped ? "已同步（复用近期数据）" : "拉取更新成功";
           var detail = "脚本: " + CONFIG.scriptPath + " -> " + CONFIG.jsonPath +

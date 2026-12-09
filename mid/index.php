@@ -6,7 +6,7 @@ checkAuth();
  * 自动读取 Git 信息，格式化为：{最新tag}_{短commitID}({最后一次commit日期YYYYMMDD})
  * 优先使用 git CLI；容器内无 git 命令时直接通过纯 PHP 解析 .git 目录（只读）
  */
-function getAppGitVersion($fallback = 'v1.7.0') {
+function getAppGitVersion($fallback = 'v1.7.1(20261209)') {
     $repoDir = dirname(__DIR__);
     $gitDir = $repoDir . '/.git';
     if (!is_dir($gitDir)) {
