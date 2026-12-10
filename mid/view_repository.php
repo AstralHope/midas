@@ -26,9 +26,12 @@ $fileFound = $fileExists && $fileReadable;
 
 $permError = '';
 if (!$fileFound) {
-    $phpUser = function_exists('posix_getpwuid') && function_exists('posix_geteuid') 
-        ? posix_getpwuid(posix_geteuid())['name'] 
-        : get_current_user();
+    $phpUser = get_current_user();
+    if (function_exists('posix_geteuid')) {
+        $euid = posix_geteuid();
+        $pw = function_exists('posix_getpwuid') ? @posix_getpwuid($euid) : false;
+        $phpUser = (is_array($pw) && !empty($pw['name'])) ? $pw['name'] : ('uid:' . $euid);
+    }
     
     if (!$dirExists) {
         $permError = "目录 <code>" . htmlspecialchars($dirPath) . "</code> 不存在。";

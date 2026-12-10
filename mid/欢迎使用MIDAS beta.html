@@ -19,21 +19,72 @@
         .welcome-header {
             background: linear-gradient(135deg, #1890ff 0%, #096dd9 100%);
             color: #fff;
-            padding: 30px;
+            padding: 28px 30px;
             border-radius: 8px;
             box-shadow: 0 4px 12px rgba(24, 144, 255, 0.15);
             margin-bottom: 25px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 20px;
+            flex-wrap: wrap;
+        }
+        .welcome-header-text {
+            flex: 1;
+            min-width: 260px;
         }
         .welcome-header h1 {
             font-size: 26px;
             font-weight: 700;
-            margin-bottom: 10px;
+            margin: 0 0 10px 0;
         }
         .welcome-header p {
             font-size: 14px;
             opacity: 0.92;
             margin: 0;
             line-height: 1.6;
+        }
+        .welcome-actions {
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .btn-clear-cache {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 8px 16px;
+            border-radius: 6px;
+            border: 1px solid rgba(255, 255, 255, 0.55);
+            background: rgba(255, 255, 255, 0.16);
+            color: #fff;
+            font-size: 13px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            outline: none;
+        }
+        .btn-clear-cache:hover:not(:disabled) {
+            background: rgba(255, 255, 255, 0.28);
+            border-color: #fff;
+            transform: translateY(-1px);
+        }
+        .btn-clear-cache:disabled {
+            opacity: 0.65;
+            cursor: not-allowed;
+        }
+        .btn-clear-cache svg {
+            width: 15px;
+            height: 15px;
+            flex-shrink: 0;
+        }
+        .btn-clear-cache.spinning svg {
+            animation: spin 0.9s linear infinite;
+        }
+        @keyframes spin {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
         }
         .section-title {
             font-size: 17px;
@@ -43,6 +94,14 @@
             padding-left: 10px;
             border-left: 4px solid #1890ff;
         }
+        .row-flex {
+            display: flex;
+            flex-wrap: wrap;
+        }
+        .row-flex > [class*="col-"] {
+            display: flex;
+            flex-direction: column;
+        }
         .feature-card {
             background: #fff;
             border-radius: 6px;
@@ -50,7 +109,7 @@
             margin-bottom: 20px;
             box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
             transition: all 0.25s ease;
-            height: calc(100% - 20px);
+            flex: 1;
             border: 1px solid #e8ebee;
         }
         .feature-card:hover {
@@ -102,31 +161,49 @@
 <body>
 
     <div class="welcome-header">
-        <h1>欢迎使用 MIDAS 中间件综合诊断分析系统</h1>
-        <p>MIDAS (Middleware Integrated Diagnostic Analysis System) —— 面向中间件与云原生环境的一体化运维信息聚合与智能诊断工作台，助您高效掌控基础设施全景。</p>
+        <div class="welcome-header-text">
+            <h1>欢迎使用 MIDAS 中间件综合诊断分析系统</h1>
+            <p>MIDAS (Middleware Integrated Diagnostic Analysis System) —— 面向中间件与云原生环境的一体化运维信息聚合与智能诊断工作台，助您高效掌控基础设施全景。</p>
+        </div>
+        <div class="welcome-actions">
+            <button type="button" id="btnClearCache" class="btn-clear-cache" onclick="clearBrowserCacheAndReload()" title="清理前端静态资源与本地缓存并重新加载页面（不影响当前登录态）">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+                    <polyline points="21 3 21 9 15 9"/>
+                </svg>
+                <span id="clearCacheText">清理缓存并刷新</span>
+            </button>
+        </div>
     </div>
 
     <!-- 云上信息 -->
     <div class="section-title">☁️ 云上信息中心</div>
-    <div class="row">
-        <div class="col-sm-4">
+    <div class="row row-flex">
+        <div class="col-sm-6 col-md-3">
             <div class="feature-card">
                 <div class="card-icon icon-blue"><i class="iconfont icon-previewright"></i></div>
                 <div class="card-title">节点 Pod 信息</div>
                 <p class="card-desc">自动归集各 ACK 集群的节点与 Pod 运行状态，支持多条件筛选过滤、多列排序、导出 CSV 及一键下钻查看 Pod 明细文本。</p>
             </div>
         </div>
-        <div class="col-sm-4">
+        <div class="col-sm-6 col-md-3">
             <div class="feature-card">
                 <div class="card-icon icon-blue"><i class="iconfont icon-previewright"></i></div>
                 <div class="card-title">ACK 集群信息</div>
                 <p class="card-desc">聚合多云环境下的 ACK 生产集群概况与节点拓扑，Master 节点智能优先置顶，集群健康与规模一目了然。</p>
             </div>
         </div>
-        <div class="col-sm-4">
+        <div class="col-sm-6 col-md-3">
+            <div class="feature-card">
+                <div class="card-icon icon-orange"><i class="iconfont icon-previewright"></i></div>
+                <div class="card-title">SOFAMQ 积压信息</div>
+                <p class="card-desc">多环境 SOFAMQ 实时消息积压监控面板，支持环境 / Topic / Group 三级级联筛选、全列模糊搜索、定时自动同步及一键立即拉取刷新。</p>
+            </div>
+        </div>
+        <div class="col-sm-6 col-md-3">
             <div class="feature-card">
                 <div class="card-icon icon-blue"><i class="iconfont icon-previewright"></i></div>
-                <div class="card-title">SOFAMQ 信息</div>
+                <div class="card-title">SOFAMQ 集群信息</div>
                 <p class="card-desc">展示各区域与集群的 SOFAMQ 消息队列运行参数与组件配置，方便快速核对消息中间件拓扑。</p>
             </div>
         </div>
@@ -134,7 +211,7 @@
 
     <!-- 云下信息 -->
     <div class="section-title">🏢 云下中间件资产</div>
-    <div class="row">
+    <div class="row row-flex">
         <div class="col-sm-6">
             <div class="feature-card">
                 <div class="card-icon icon-green"><i class="iconfont icon-previewright"></i></div>
@@ -153,22 +230,29 @@
 
     <!-- 诊断小工具 -->
     <div class="section-title">🛠️ 实用诊断小工具</div>
-    <div class="row">
-        <div class="col-sm-4">
+    <div class="row row-flex">
+        <div class="col-sm-6 col-md-3">
             <div class="feature-card">
                 <div class="card-icon icon-purple"><i class="iconfont icon-search"></i></div>
                 <div class="card-title">VSW 网段智能匹配</div>
                 <p class="card-desc">网络运维排查利器。输入任意 IP 地址，系统自动计算子网掩码并秒级匹配所属的虚拟交换机（VSW）、所属云、CIDR 网段及有效 IP 范围。</p>
             </div>
         </div>
-        <div class="col-sm-4">
+        <div class="col-sm-6 col-md-3">
+            <div class="feature-card">
+                <div class="card-icon icon-purple"><i class="iconfont icon-previewright"></i></div>
+                <div class="card-title">介质源速览</div>
+                <p class="card-desc">自动解析并展示介质机目录树结构，支持经典树状图与文件平铺双视图切换、实时关键词过滤，文件一键点击直达下载。</p>
+            </div>
+        </div>
+        <div class="col-sm-6 col-md-3">
             <div class="feature-card">
                 <div class="card-icon icon-purple"><i class="iconfont icon-system1"></i></div>
                 <div class="card-title">JavaCore 线程栈分析</div>
                 <p class="card-desc">集成可视化 Java 线程堆栈分析工具，支持线程状态统计、死锁自动检测与阻塞调用链图谱，快速诊断 CPU 飙高和线程卡死。</p>
             </div>
         </div>
-        <div class="col-sm-4">
+        <div class="col-sm-6 col-md-3">
             <div class="feature-card">
                 <div class="card-icon icon-purple"><i class="iconfont icon-system1"></i></div>
                 <div class="card-title">Jifa 堆内存深度分析</div>
@@ -183,9 +267,64 @@
         <ul>
             <li>• <strong>数据交互</strong>：所有信息表格均支持关键词快速模糊搜索、分页切换、表头点击排序及结果导出为 CSV 文件。</li>
             <li>• <strong>实时监控</strong>：点击右上角导航栏的 <strong>Nginx-vts</strong> 可快速打开当前环境的 Nginx 流量与状态实时监控面板。</li>
+            <li>• <strong>版本更新</strong>：如系统发版后发现样式或页面未及时更新，可点击本页右上角 <strong>「清理缓存并刷新」</strong> 按钮一键刷新资源缓存（无需重新登录）。</li>
             <li>• <strong>安全退出</strong>：使用完毕后可点击右上角「退出」按钮安全登出会话。</li>
         </ul>
     </div>
+
+    <script>
+        async function clearBrowserCacheAndReload() {
+            var btn = document.getElementById('btnClearCache');
+            var textEl = document.getElementById('clearCacheText');
+            if (!btn || btn.disabled) return;
+
+            btn.disabled = true;
+            btn.classList.add('spinning');
+            if (textEl) textEl.textContent = '正在清理缓存...';
+
+            try {
+                // 1. 清理本地存储（不触碰 HttpOnly 登录 Session Cookie）
+                try { localStorage.clear(); } catch (e) {}
+                try { sessionStorage.clear(); } catch (e) {}
+
+                // 2. 清理 Cache Storage（如浏览器支持）
+                if ('caches' in window && window.caches && typeof window.caches.keys === 'function') {
+                    var cacheKeys = await window.caches.keys();
+                    await Promise.all(cacheKeys.map(function (k) { return window.caches.delete(k); }));
+                }
+
+                // 3. 强制绕过 HTTP 缓存重新拉取核心静态资源，覆写浏览器旧缓存
+                var assetsToRefresh = [
+                    'css/main.css',
+                    'css/reset.css',
+                    'css/list.css',
+                    'css/iconfont.css',
+                    'sofamq_lag.html',
+                    '欢迎使用MIDAS beta.html',
+                    'index.php'
+                ];
+                await Promise.all(assetsToRefresh.map(function (url) {
+                    return fetch(url, { cache: 'reload', credentials: 'same-origin' }).catch(function () {});
+                }));
+
+                if (textEl) textEl.textContent = '清理完成，正在刷新...';
+            } catch (err) {
+                // 忽略单步异常，继续执行整页刷新
+            }
+
+            // 4. 带时间戳重载顶层框架，确保侧边栏与主页面同步更新
+            setTimeout(function () {
+                var targetWin = (window.top && window.top !== window) ? window.top : window;
+                try {
+                    var loc = targetWin.location;
+                    var cleanUrl = loc.origin + loc.pathname + '?_refresh=' + Date.now();
+                    loc.replace(cleanUrl);
+                } catch (e) {
+                    window.location.reload();
+                }
+            }, 200);
+        }
+    </script>
 
 </body>
 </html>

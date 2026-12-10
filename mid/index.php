@@ -6,7 +6,7 @@ checkAuth();
  * 自动读取 Git 信息，格式化为：{最新tag}_{短commitID}({最后一次commit日期YYYYMMDD})
  * 优先使用 git CLI；容器内无 git 命令时直接通过纯 PHP 解析 .git 目录（只读）
  */
-function getAppGitVersion($fallback = 'v1.7.1(20261209)') {
+function getAppGitVersion($fallback = 'v1.7.2(20261210)') {
     $repoDir = dirname(__DIR__);
     $gitDir = $repoDir . '/.git';
     if (!is_dir($gitDir)) {
@@ -132,6 +132,26 @@ function getAppGitVersion($fallback = 'v1.7.1(20261209)') {
 }
 
 $appVersion = getAppGitVersion();
+
+/**
+ * 获取头像路径：优先 images/avatar.gif，不存在时依次降级为 avatar.png、avatar.jpg，最后兜底 3.jpg
+ */
+function getAvatarSrc() {
+    $candidates = array(
+        'images/avatar.gif',
+        'images/avatar.png',
+        'images/avatar.jpg',
+        'images/3.jpg',
+    );
+    foreach ($candidates as $path) {
+        if (is_file(__DIR__ . '/' . $path)) {
+            return $path;
+        }
+    }
+    return 'images/avatar.gif';
+}
+
+$avatarSrc = getAvatarSrc();
 ?>
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -156,7 +176,7 @@ $appVersion = getAppGitVersion();
     <div class="sider">
         <a href="#" class="logo"><img src="images/logo04.png" alt="logo"></a>
         <div class="user_info">
-            <img src="images/3.jpg" alt="person">
+            <img src="<?php echo htmlspecialchars($avatarSrc); ?>" alt="person">
             <span>欢迎&nbsp;&nbsp;<?php echo htmlspecialchars($_SESSION['auth_user'] ?? '中间件'); ?></span>
             <b>管理员</b>
         </div>
@@ -243,7 +263,7 @@ $appVersion = getAppGitVersion();
             <!-- <a href="http://53.192.92.79:8088/status" onclick="setMenu(3,0)" target="_blank">Nginx-vts</a> -->
             <a id="vtsStatusLink" href="#" onclick="setMenu(3,0)" target="_blank">Nginx-vts</a>
             <a href="user.html" onclick="setMenu(3,0)" target="main_frame">个人中心</a>
-            <img src="images/3.jpg" alt="person">
+            <img src="<?php echo htmlspecialchars($avatarSrc); ?>" alt="person">
             <a href="logout.php"><i class="iconfont icon-tuichu"></i> 退出</a>
         </div>
     </div>
