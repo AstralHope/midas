@@ -34,3 +34,7 @@
 
 # 数据目录及下面所有文件全部忽略
 /data/
+
+# 本地环境变量文件（保留 .env.example）
+.env
+docker/.env

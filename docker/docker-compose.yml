@@ -15,6 +15,12 @@ services:
     user: "8000:8000"
     environment:
       - TZ=Asia/Shanghai
+      - SOFAMQ_LAG_AUTO_REFRESH_INTERVAL=${SOFAMQ_LAG_AUTO_REFRESH_INTERVAL:-300}
+      - SOFAMQ_LAG_TRIGGER_ON_LOAD=${SOFAMQ_LAG_TRIGGER_ON_LOAD:-true}
+      - SOFAMQ_LAG_ALLOW_TRIGGER=${SOFAMQ_LAG_ALLOW_TRIGGER:-true}
+      - SOFAMQ_LAG_COOLDOWN_SECONDS=${SOFAMQ_LAG_COOLDOWN_SECONDS:-15}
+      - SOFAMQ_LAG_RMS_TIMEOUT=${SOFAMQ_LAG_RMS_TIMEOUT:-6}
+      - SOFAMQ_LAG_EXEC_TIMEOUT=${SOFAMQ_LAG_EXEC_TIMEOUT:-30}
     volumes:
       - ../mid:/usr/nginx/deskecc/mid 
       - ../data/deskecc:/data/deskecc

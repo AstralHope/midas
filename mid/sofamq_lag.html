@@ -118,15 +118,21 @@ var CONFIG = {
   envConfPath: "/data/deskecc/sofamq/laginfo/rms_envs.conf.json",
   // 服务端 PHP 触发接口相对路径（相对于当前前端页面）
   triggerUrl: "./sofamq_lag_trigger.php",
-  // 定时触发服务端生成新 JSON 并刷新页面的周期（秒），0 表示关闭自动定时
+  // 定时触发服务端生成新 JSON 并刷新页面的周期（秒），默认 300（5分钟），可通过环境变量 SOFAMQ_LAG_AUTO_REFRESH_INTERVAL 调整，0 表示关闭
   refreshIntervalSec: 300,
-  // 首次打开页面时，若已有 JSON 文件时间距今超过 refreshIntervalSec，是否后台自动触发一次拉取
+  // 首次打开页面时，若已有 JSON 文件时间距今超过 refreshIntervalSec 或缺失，是否自动触发一次拉取（可通过环境变量 SOFAMQ_LAG_TRIGGER_ON_LOAD 调整）
   triggerIfStaleOnLoad: true,
+  // 是否允许触发服务端采集（可通过环境变量 SOFAMQ_LAG_ALLOW_TRIGGER 调整，离线区可设为 false）
+  allowTrigger: true,
+  // 手动触发接口前端请求超时（毫秒）
+  triggerTimeoutMs: 25000,
   // 是否过滤积压量为 0 的数据（true 与 rms_backlog.py 默认 --zero drop 一致）
   dropZero: true,
   // 页面标题
   title: "SOFAMQ 积压信息"
 };
+
+var _urlOverrides = { interval: false };
 
 /* 支持通过 URL 查询参数动态覆盖配置 */
 (function applyUrlParams() {
@@ -141,7 +147,10 @@ var CONFIG = {
   if (sp.get("zero") === "drop" || sp.get("zero") === "1") CONFIG.dropZero = true;
   if (sp.has("interval")) {
     var iv = parseInt(sp.get("interval"), 10);
-    if (!isNaN(iv) && iv >= 0) CONFIG.refreshIntervalSec = iv;
+    if (!isNaN(iv) && iv >= 0) {
+      CONFIG.refreshIntervalSec = iv;
+      _urlOverrides.interval = true;
+    }
   }
 })();
 
@@ -503,8 +512,42 @@ function renderStatusText() {
   }
 }
 
+var _serverConfigApplied = false;
+
+/* 从服务端响应头读取环境变量配置（X-Sofamq-*），使 docker/.env 修改实时生效 */
+function applyServerConfigFromHeaders(headers) {
+  if (_serverConfigApplied || !headers || typeof headers.get !== "function") return;
+  var hdrInterval = headers.get("X-Sofamq-Refresh-Interval");
+  var hdrTriggerOnLoad = headers.get("X-Sofamq-Trigger-On-Load");
+  var hdrAllowTrigger = headers.get("X-Sofamq-Allow-Trigger");
+  if (hdrInterval === null && hdrTriggerOnLoad === null && hdrAllowTrigger === null) return;
+
+  _serverConfigApplied = true;
+  if (hdrAllowTrigger !== null) {
+    CONFIG.allowTrigger = (hdrAllowTrigger === "1" || hdrAllowTrigger.toLowerCase() === "true");
+  }
+  if (hdrTriggerOnLoad !== null) {
+    CONFIG.triggerIfStaleOnLoad = (hdrTriggerOnLoad === "1" || hdrTriggerOnLoad.toLowerCase() === "true");
+  }
+  if (!_urlOverrides.interval && hdrInterval !== null) {
+    var parsedIv = parseInt(hdrInterval, 10);
+    if (!isNaN(parsedIv) && parsedIv >= 0) {
+      CONFIG.refreshIntervalSec = parsedIv;
+    }
+  }
+  if (!CONFIG.allowTrigger) {
+    CONFIG.refreshIntervalSec = 0;
+    CONFIG.triggerIfStaleOnLoad = false;
+    btnTriggerEl.disabled = true;
+    btnTriggerEl.title = "当前环境已关闭在线拉取（SOFAMQ_LAG_ALLOW_TRIGGER=false），仅展示已有 JSON";
+    syncIntervalEl.disabled = true;
+    syncIntervalEl.title = "当前环境已关闭在线拉取（SOFAMQ_LAG_ALLOW_TRIGGER=false）";
+  }
+  syncIntervalSelectorValue();
+}
+
 function setButtonsDisabled(disabled) {
-  btnTriggerEl.disabled = disabled;
+  btnTriggerEl.disabled = disabled || !CONFIG.allowTrigger;
   btnReloadJsonEl.disabled = disabled;
 }
 
@@ -527,6 +570,7 @@ function loadJsonData(manualClick, overrideTimeStr) {
     headers: { "Accept": "application/json", "X-Requested-With": "XMLHttpRequest" }
   })
     .then(function (resp) {
+      applyServerConfigFromHeaders(resp.headers);
       if (resp.status === 401) {
         if (window.top && window.top !== window) {
           window.top.location.href = "login.php";
@@ -591,6 +635,10 @@ function loadJsonData(manualClick, overrideTimeStr) {
 
 /* 请求服务端 trigger.php 执行 rms_backlog.py 生成最新 JSON，随后读取目标 JSON */
 function triggerAndReload(isManualForce) {
+  if (!CONFIG.allowTrigger) {
+    setStatus("ok", "离线只读模式（仅展示已有JSON）", "当前环境已通过 SOFAMQ_LAG_ALLOW_TRIGGER=false 关闭在线拉取");
+    return Promise.resolve();
+  }
   if (isFileProtocol) {
     setStatus("warn", "file:// 无法调用 PHP 接口", "请通过 Nginx+PHP 的 http:// 地址访问");
     return Promise.resolve();
@@ -607,6 +655,12 @@ function triggerAndReload(isManualForce) {
     force: isManualForce ? 1 : 0
   };
 
+  var controller = (typeof AbortController !== "undefined") ? new AbortController() : null;
+  var abortTimer = null;
+  if (controller && CONFIG.triggerTimeoutMs > 0) {
+    abortTimer = setTimeout(function () { controller.abort(); }, CONFIG.triggerTimeoutMs);
+  }
+
   return fetch(buildCacheBustUrl(CONFIG.triggerUrl), {
     method: "POST",
     headers: {
@@ -615,9 +669,11 @@ function triggerAndReload(isManualForce) {
       "X-Requested-With": "XMLHttpRequest"
     },
     body: JSON.stringify(payload),
-    cache: "no-store"
+    cache: "no-store",
+    signal: controller ? controller.signal : undefined
   })
     .then(function (resp) {
+      applyServerConfigFromHeaders(resp.headers);
       if (resp.status === 401) {
         if (window.top && window.top !== window) {
           window.top.location.href = "login.php";
@@ -657,12 +713,16 @@ function triggerAndReload(isManualForce) {
       });
     })
     .catch(function (err) {
-      /* 即使触发失败（例如本地电脑无法连通内网网关），仍重读一次已有 JSON 确保展示不中断 */
+      var errMsg = (err && err.name === "AbortError")
+        ? ("请求超时（" + Math.round((CONFIG.triggerTimeoutMs || 25000) / 1000) + "秒），当前环境可能无法连通 RMS 网关")
+        : (err && err.message ? err.message : String(err));
+      /* 即使触发失败（例如无网环境无法连通内网网关），仍重读一次已有 JSON 确保展示不中断 */
       return loadJsonData(false).then(function () {
-        setStatus("warn", "触发未成功（展示已有JSON）", err.message);
+        setStatus("warn", "触发未成功（展示已有JSON）", errMsg);
       });
     })
     .finally(function () {
+      if (abortTimer) clearTimeout(abortTimer);
       isBusy = false;
       setButtonsDisabled(false);
       resetCountdown();
@@ -675,7 +735,7 @@ function resetCountdown() {
   renderStatusText();
 }
 
-function initIntervalSelector() {
+function syncIntervalSelectorValue() {
   var targetVal = String(CONFIG.refreshIntervalSec || 0);
   var exists = false;
   for (var i = 0; i < syncIntervalEl.options.length; i++) {
@@ -691,6 +751,10 @@ function initIntervalSelector() {
     syncIntervalEl.appendChild(opt);
   }
   syncIntervalEl.value = targetVal;
+}
+
+function initIntervalSelector() {
+  syncIntervalSelectorValue();
   syncIntervalEl.addEventListener("change", function () {
     CONFIG.refreshIntervalSec = parseInt(syncIntervalEl.value, 10) || 0;
     resetCountdown();
@@ -713,24 +777,27 @@ function startScheduler() {
   }, 1000);
 }
 
-/* 页面启动：先秒开读取已有 sofamq_lag.json；若文件不存在或已过期则后台触发一次更新 */
+/* 页面启动：先秒开读取已有 sofamq_lag.json（同时获取服务端环境变量配置）；按配置决定是否触发更新与定时刷新 */
 (function bootstrap() {
   initIntervalSelector();
-  startScheduler();
   setStatus("loading", "正在加载数据...", CONFIG.jsonPath);
 
   loadJsonData(false).then(function (res) {
+    startScheduler();
     if (!res || !res.ok) {
-      /* 初次部署若尚无 sofamq_lag.json (404)，立即触发服务端生成 */
       if (res && res.httpStatus === 404) {
-        triggerAndReload(true);
+        if (CONFIG.allowTrigger && CONFIG.triggerIfStaleOnLoad) {
+          triggerAndReload(true);
+        } else {
+          setStatus("warn", "暂无 JSON 数据", "请将 sofamq_lag.json 放入 data/deskecc/sofamq/laginfo/ 或在连通区开启拉取");
+        }
       }
       return;
     }
-    setStatus("ok", "已加载已有数据", "数据源: " + CONFIG.jsonPath);
+    setStatus("ok", CONFIG.allowTrigger ? "已加载已有数据" : "已加载已有数据（离线只读）", "数据源: " + CONFIG.jsonPath);
 
     var iv = parseInt(syncIntervalEl.value, 10) || 0;
-    if (CONFIG.triggerIfStaleOnLoad && iv > 0 && res.mtimeDate) {
+    if (CONFIG.allowTrigger && CONFIG.triggerIfStaleOnLoad && iv > 0 && res.mtimeDate) {
       var ageSec = (Date.now() - res.mtimeDate.getTime()) / 1000;
       if (ageSec >= iv) {
         triggerAndReload(false);

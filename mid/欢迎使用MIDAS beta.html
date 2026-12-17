@@ -137,6 +137,26 @@
             color: #262626;
             margin-bottom: 8px;
         }
+        .card-header-link {
+            display: block;
+            text-decoration: none;
+            color: inherit;
+            cursor: pointer;
+        }
+        .card-header-link:hover,
+        .card-header-link:focus {
+            text-decoration: none;
+            color: inherit;
+        }
+        .card-header-link:hover .card-title {
+            color: #1890ff;
+        }
+        .card-header-link:hover .card-icon {
+            transform: scale(1.06);
+        }
+        .card-icon {
+            transition: transform 0.2s ease;
+        }
         .card-desc {
             font-size: 13px;
             color: #595959;
@@ -181,29 +201,37 @@
     <div class="row row-flex">
         <div class="col-sm-6 col-md-3">
             <div class="feature-card">
-                <div class="card-icon icon-blue"><i class="iconfont icon-previewright"></i></div>
-                <div class="card-title">节点 Pod 信息</div>
+                <a class="card-header-link" href="javascript:void(0)" onclick="openPostPage('findMatchingFilesfornode.php', { directory: '/data/deskecc/ack/index/', pattern: '/.*nodes_info\\.csv$/' })">
+                    <div class="card-icon icon-blue"><i class="iconfont icon-previewright"></i></div>
+                    <div class="card-title">节点 Pod 信息</div>
+                </a>
                 <p class="card-desc">自动归集各 ACK 集群的节点与 Pod 运行状态，支持多条件筛选过滤、多列排序、导出 CSV 及一键下钻查看 Pod 明细文本。</p>
             </div>
         </div>
         <div class="col-sm-6 col-md-3">
             <div class="feature-card">
-                <div class="card-icon icon-blue"><i class="iconfont icon-previewright"></i></div>
-                <div class="card-title">ACK 集群信息</div>
+                <a class="card-header-link" href="javascript:void(0)" onclick="openPostPage('findMatchingFiles.php', { directory: '/data/deskecc/ack/index/', pattern: '/.*cluster_info\\.csv$/' })">
+                    <div class="card-icon icon-blue"><i class="iconfont icon-previewright"></i></div>
+                    <div class="card-title">ACK 集群信息</div>
+                </a>
                 <p class="card-desc">聚合多云环境下的 ACK 生产集群概况与节点拓扑，Master 节点智能优先置顶，集群健康与规模一目了然。</p>
             </div>
         </div>
         <div class="col-sm-6 col-md-3">
             <div class="feature-card">
-                <div class="card-icon icon-orange"><i class="iconfont icon-previewright"></i></div>
-                <div class="card-title">SOFAMQ 积压信息</div>
+                <a class="card-header-link" href="sofamq_lag.html">
+                    <div class="card-icon icon-orange"><i class="iconfont icon-previewright"></i></div>
+                    <div class="card-title">SOFAMQ 积压信息</div>
+                </a>
                 <p class="card-desc">多环境 SOFAMQ 实时消息积压监控面板，支持环境 / Topic / Group 三级级联筛选、全列模糊搜索、定时自动同步及一键立即拉取刷新。</p>
             </div>
         </div>
         <div class="col-sm-6 col-md-3">
             <div class="feature-card">
-                <div class="card-icon icon-blue"><i class="iconfont icon-previewright"></i></div>
-                <div class="card-title">SOFAMQ 集群信息</div>
+                <a class="card-header-link" href="javascript:void(0)" onclick="openPostPage('findMatchingFilesforsofamq.php', { directory: '/data/deskecc/sofamq/clusterinfo' })">
+                    <div class="card-icon icon-blue"><i class="iconfont icon-previewright"></i></div>
+                    <div class="card-title">SOFAMQ 集群信息</div>
+                </a>
                 <p class="card-desc">展示各区域与集群的 SOFAMQ 消息队列运行参数与组件配置，方便快速核对消息中间件拓扑。</p>
             </div>
         </div>
@@ -214,15 +242,19 @@
     <div class="row row-flex">
         <div class="col-sm-6">
             <div class="feature-card">
-                <div class="card-icon icon-green"><i class="iconfont icon-previewright"></i></div>
-                <div class="card-title">Nginx 实例与在线配置</div>
+                <a class="card-header-link" href="javascript:void(0)" onclick="openPostPage('display_csv_new.php', { file: '/data/deskecc/nginx/Nginx.csv', function: 'makeLinkforNginx', columnIndex: '3' })">
+                    <div class="card-icon icon-green"><i class="iconfont icon-previewright"></i></div>
+                    <div class="card-title">Nginx 实例与在线配置</div>
+                </a>
                 <p class="card-desc">汇聚各 ECS 主机中 Nginx 实例的 IP、端口、运行用户、PID、安装路径与版本信息，支持点击直接在线预览查看对应 Nginx 配置文件。</p>
             </div>
         </div>
         <div class="col-sm-6">
             <div class="feature-card">
-                <div class="card-icon icon-green"><i class="iconfont icon-previewright"></i></div>
-                <div class="card-title">Tomcat 实例管理</div>
+                <a class="card-header-link" href="javascript:void(0)" onclick="openPostPage('display_csv_new.php', { file: '/data/deskecc/tomcat/Tomcat.csv' })">
+                    <div class="card-icon icon-green"><i class="iconfont icon-previewright"></i></div>
+                    <div class="card-title">Tomcat 实例管理</div>
+                </a>
                 <p class="card-desc">集中展示各业务环境 Tomcat 容器的部署路径、版本及运行参数，统一管理传统中间件资产。</p>
             </div>
         </div>
@@ -233,29 +265,37 @@
     <div class="row row-flex">
         <div class="col-sm-6 col-md-3">
             <div class="feature-card">
-                <div class="card-icon icon-purple"><i class="iconfont icon-search"></i></div>
-                <div class="card-title">VSW 网段智能匹配</div>
+                <a class="card-header-link" href="searchVSW.php">
+                    <div class="card-icon icon-purple"><i class="iconfont icon-search"></i></div>
+                    <div class="card-title">VSW 网段智能匹配</div>
+                </a>
                 <p class="card-desc">网络运维排查利器。输入任意 IP 地址，系统自动计算子网掩码并秒级匹配所属的虚拟交换机（VSW）、所属云、CIDR 网段及有效 IP 范围。</p>
             </div>
         </div>
         <div class="col-sm-6 col-md-3">
             <div class="feature-card">
-                <div class="card-icon icon-purple"><i class="iconfont icon-previewright"></i></div>
-                <div class="card-title">介质源速览</div>
+                <a class="card-header-link" href="view_repository.php">
+                    <div class="card-icon icon-purple"><i class="iconfont icon-previewright"></i></div>
+                    <div class="card-title">介质源速览</div>
+                </a>
                 <p class="card-desc">自动解析并展示介质机目录树结构，支持经典树状图与文件平铺双视图切换、实时关键词过滤，文件一键点击直达下载。</p>
             </div>
         </div>
         <div class="col-sm-6 col-md-3">
             <div class="feature-card">
-                <div class="card-icon icon-purple"><i class="iconfont icon-system1"></i></div>
-                <div class="card-title">JavaCore 线程栈分析</div>
+                <a class="card-header-link" href="./jstack-review/index.html" target="_blank" rel="noopener">
+                    <div class="card-icon icon-purple"><i class="iconfont icon-system1"></i></div>
+                    <div class="card-title">JavaCore 线程栈分析</div>
+                </a>
                 <p class="card-desc">集成可视化 Java 线程堆栈分析工具，支持线程状态统计、死锁自动检测与阻塞调用链图谱，快速诊断 CPU 飙高和线程卡死。</p>
             </div>
         </div>
         <div class="col-sm-6 col-md-3">
             <div class="feature-card">
-                <div class="card-icon icon-purple"><i class="iconfont icon-system1"></i></div>
-                <div class="card-title">Jifa 堆内存深度分析</div>
+                <a class="card-header-link" href="./jifa/" target="_blank" rel="noopener">
+                    <div class="card-icon icon-purple"><i class="iconfont icon-system1"></i></div>
+                    <div class="card-title">Jifa 堆内存深度分析</div>
+                </a>
                 <p class="card-desc">集成 Eclipse Jifa 故障诊断平台，基于 Eclipse MAT 底层能力，支持在线上传并深度解析 Java 堆转储文件（Heap Dump）、GC 日志与 JFR 文件。</p>
             </div>
         </div>
@@ -273,6 +313,24 @@
     </div>
 
     <script>
+        function openPostPage(action, params) {
+            var form = document.createElement('form');
+            form.method = 'POST';
+            form.action = action;
+            form.style.display = 'none';
+            if (params) {
+                Object.keys(params).forEach(function (k) {
+                    var input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.name = k;
+                    input.value = params[k];
+                    form.appendChild(input);
+                });
+            }
+            document.body.appendChild(form);
+            form.submit();
+        }
+
         async function clearBrowserCacheAndReload() {
             var btn = document.getElementById('btnClearCache');
             var textEl = document.getElementById('clearCacheText');

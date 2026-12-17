@@ -12,6 +12,11 @@
 require_once __DIR__ . '/auth.php';
 checkAuth();
 
+// 鉴权完成后立即释放 PHP Session 文件锁，避免长耗时采集阻塞同用户访问其他页面（防止 Nginx 499）
+if (session_status() === PHP_SESSION_ACTIVE) {
+    session_write_close();
+}
+
 date_default_timezone_set('Asia/Shanghai');
 
 header('Content-Type: application/json; charset=utf-8');
@@ -35,16 +40,62 @@ function resolve_laginfo_dir() {
 
 $LAGINFO_DIR = resolve_laginfo_dir();
 
+function env_raw($name) {
+    $v = getenv($name);
+    if ($v !== false && $v !== '') {
+        return $v;
+    }
+    if (isset($_ENV[$name]) && $_ENV[$name] !== '') {
+        return $_ENV[$name];
+    }
+    if (isset($_SERVER[$name]) && $_SERVER[$name] !== '') {
+        return $_SERVER[$name];
+    }
+    return null;
+}
+
+function env_int($name, $default, $min = 0) {
+    $v = env_raw($name);
+    if ($v === null || !is_numeric(trim((string) $v))) {
+        return $default;
+    }
+    $n = (int) trim((string) $v);
+    return $n < $min ? $min : $n;
+}
+
+function env_bool($name, $default) {
+    $v = env_raw($name);
+    if ($v === null) {
+        return $default;
+    }
+    $s = strtolower(trim((string) $v));
+    if (in_array($s, array('1', 'true', 'yes', 'on'), true)) {
+        return true;
+    }
+    if (in_array($s, array('0', 'false', 'no', 'off'), true)) {
+        return false;
+    }
+    return $default;
+}
+
 $DEFAULT_CONFIG = array(
-    'script_abs'       => __DIR__ . '/rms_backlog.py',
-    'data_dir'         => $LAGINFO_DIR,
-    'json_filename'    => 'sofamq_lag.json',
-    'conf_filename'    => 'rms_envs.conf.json',
-    'python_bin'       => '',
-    'cooldown_seconds' => 15,
-    'rms_timeout'      => 10,
-    'exec_timeout'     => 90,
+    'script_abs'            => __DIR__ . '/rms_backlog.py',
+    'data_dir'              => $LAGINFO_DIR,
+    'json_filename'         => 'sofamq_lag.json',
+    'conf_filename'         => 'rms_envs.conf.json',
+    'python_bin'            => '',
+    'auto_refresh_interval' => env_int('SOFAMQ_LAG_AUTO_REFRESH_INTERVAL', 300, 0),
+    'trigger_on_load'       => env_bool('SOFAMQ_LAG_TRIGGER_ON_LOAD', true),
+    'allow_trigger'         => env_bool('SOFAMQ_LAG_ALLOW_TRIGGER', true),
+    'cooldown_seconds'      => env_int('SOFAMQ_LAG_COOLDOWN_SECONDS', 15, 0),
+    'rms_timeout'           => env_int('SOFAMQ_LAG_RMS_TIMEOUT', 6, 1),
+    'exec_timeout'          => env_int('SOFAMQ_LAG_EXEC_TIMEOUT', 30, 5),
 );
+
+// 将服务端刷新策略通过响应头透传给前端页面（无需额外请求）
+header('X-Sofamq-Refresh-Interval: ' . $DEFAULT_CONFIG['auto_refresh_interval']);
+header('X-Sofamq-Trigger-On-Load: ' . ($DEFAULT_CONFIG['trigger_on_load'] ? '1' : '0'));
+header('X-Sofamq-Allow-Trigger: ' . ($DEFAULT_CONFIG['allow_trigger'] ? '1' : '0'));
 
 function respond($payload, $httpStatus = 200) {
     if ($httpStatus !== 200) {
@@ -90,8 +141,21 @@ function detect_python($configured) {
     return 'python3';
 }
 
-// ==================== 分支 1：读取积压 JSON 数据 ====================
+// ==================== 分支 0：返回当前刷新策略配置 ====================
 $action = isset($_GET['action']) ? strtolower(trim((string) $_GET['action'])) : '';
+if ($action === 'config') {
+    respond(array(
+        'ok'                    => true,
+        'auto_refresh_interval' => $DEFAULT_CONFIG['auto_refresh_interval'],
+        'trigger_on_load'       => $DEFAULT_CONFIG['trigger_on_load'],
+        'allow_trigger'         => $DEFAULT_CONFIG['allow_trigger'],
+        'cooldown_seconds'      => $DEFAULT_CONFIG['cooldown_seconds'],
+        'rms_timeout'           => $DEFAULT_CONFIG['rms_timeout'],
+        'exec_timeout'          => $DEFAULT_CONFIG['exec_timeout'],
+    ));
+}
+
+// ==================== 分支 1：读取积压 JSON 数据 ====================
 if ($action === 'data' || $action === 'read') {
     $jsonFile = $DEFAULT_CONFIG['json_filename'];
     if (!empty($_GET['file']) && is_string($_GET['file'])) {
@@ -116,6 +180,13 @@ if ($action === 'data' || $action === 'read') {
 }
 
 // ==================== 分支 2：触发 rms_backlog.py 采集更新 ====================
+if (!$DEFAULT_CONFIG['allow_trigger']) {
+    respond(array(
+        'ok'    => false,
+        'error' => '当前环境已通过 SOFAMQ_LAG_ALLOW_TRIGGER=false 关闭在线拉取，仅展示已有 JSON 数据',
+    ));
+}
+
 @ignore_user_abort(true);
 @set_time_limit($DEFAULT_CONFIG['exec_timeout']);
 
